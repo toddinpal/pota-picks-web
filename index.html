@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172d24">
+  <meta name="description" content="Find the activators you're most likely to work. Rank live Parks on the Air spots from your grid using reception reports and band conditions.">
+  <title>POTA Picks</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-content">
+      <a class="wordmark" href="./" aria-label="POTA Picks home"><span class="brand-mark" aria-hidden="true"><i></i></span>POTA <strong>Picks</strong></a>
+      <div class="top-actions">
+        <span class="environment" id="environment"><i aria-hidden="true"></i><span>Live feeds</span></span>
+        <button class="button button-inverse" id="demo-toggle" type="button" aria-pressed="false">Try sample data</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Find the activators you're <em>most likely to work.</em></h1>
+        <p>Rank active Parks on the Air spots by the path from your station, recent reception reports, and spot age.</p>
+      </div>
+      <div class="station-card">
+        <form id="station-form">
+          <label for="station-grid">Station location</label>
+          <div class="station-controls">
+            <input id="station-grid" name="grid" type="text" placeholder="e.g. DM79LX" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="station-message">
+            <button class="button button-primary" type="submit">Set grid</button>
+          </div>
+        </form>
+        <div class="station-footer">
+          <span id="station-message" role="status">Enter your Maidenhead grid.</span>
+          <button class="text-button" id="locate" type="button"><span class="crosshair" aria-hidden="true"></span>Use my location</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="feed-strip" aria-label="Data feed status">
+      <div><span class="status-dot" id="pota-dot" aria-hidden="true"></span><strong>POTA</strong><span id="pota-status">Loading</span></div>
+      <div><span class="status-dot" id="psk-dot" aria-hidden="true"></span><strong>PSK Reporter</strong><span id="psk-status">Set your grid</span></div>
+      <div><span class="status-dot" id="noaa-dot" aria-hidden="true"></span><strong>NOAA</strong><span id="noaa-status">Loading</span></div>
+      <button class="text-button refresh" id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh</button>
+    </div>
+
+    <div class="dashboard">
+      <section class="panel spot-panel" aria-labelledby="spots-title">
+        <div class="panel-heading">
+          <div><h2 id="spots-title">Ranked spots</h2><p id="spot-summary" role="status">Loading active spots…</p></div>
+          <div class="filters">
+            <details class="mode-picker" id="mode-picker">
+              <summary id="mode-summary">All modes</summary>
+              <div class="mode-options">
+                <div class="mode-heading"><strong>Operating modes</strong><button class="text-button" id="clear-modes" type="button">Clear</button></div>
+                <div id="mode-list"></div>
+              </div>
+            </details>
+            <select id="band-filter" aria-label="Filter by band"><option value="">All bands</option></select>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table id="spots-table" hidden>
+            <thead><tr><th scope="col">Rank</th><th scope="col">Activator / Park</th><th scope="col">Frequency</th><th scope="col">Path</th><th scope="col">Spot age</th><th scope="col">Score</th></tr></thead>
+            <tbody id="spot-list"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="empty-spots"><strong id="empty-title">Loading spots</strong><p id="empty-description">Fetching the latest activity from Parks on the Air.</p></div>
+        <details class="how-ranking">
+          <summary>How ranking works</summary>
+          <p>Scores are relative estimates on a 1–99 scale. Fresher spots, plausible paths, and local reception raise the rank. Same-mode reports from the activator carry the most weight. Reports from the park’s region on another mode provide weaker evidence. The path estimate uses approximate park coordinates, daylight, distance, band, solar flux, and Kp where available.</p>
+        </details>
+      </section>
+
+      <aside class="panel conditions" aria-labelledby="conditions-title">
+        <div class="panel-heading"><div><h2 id="conditions-title">Band conditions</h2><p id="conditions-location">Set a grid to see local activity.</p></div><span class="signal-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+        <div class="metrics">
+          <div><span>Solar flux</span><strong id="solar-value">—</strong><small id="solar-caption">F10.7 in sfu</small></div>
+          <div><span>Planetary Kp</span><strong id="kp-value">—</strong><small id="kp-caption">Geomagnetic activity</small></div>
+        </div>
+        <div class="band-section">
+          <div class="band-heading"><h3>Local band activity</h3><span>Last 20 min</span></div>
+          <div id="band-list"></div>
+          <p class="band-note" id="band-note">Reports sent from or heard in your four-character grid appear here.</p>
+        </div>
+      </aside>
+    </div>
+
+    <footer>
+      <a href="https://pota.app/" target="_blank" rel="noopener">Parks on the Air</a>
+      <a href="https://pskreporter.info/" target="_blank" rel="noopener">PSK Reporter by Philip Gladstone</a>
+      <a href="https://www.mqtt.pskreporter.info/" target="_blank" rel="noopener">MQTT feed by Tom Fanning M0LTE</a>
+      <a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA Space Weather</a>
+    </footer>
+  </main>
+</body>
+</html>

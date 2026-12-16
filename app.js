@@ -1,0 +1,426 @@
+import { activeSpots, BANDS, localActivity, makeGrid, parseReception, rankSpots, readConditions, readGrid, REPORT_WINDOW } from './radio.js';
+import { watchReports } from './reporter.js';
+import { demoData, demoGrid } from './demo.js';
+import { makeFeedReader } from './feeds.js';
+
+const $ = (id) => document.getElementById(id);
+const usualModes = ['SSB', 'CW', 'FT8', 'FT4', 'FM', 'AM', 'RTTY', 'JS8', 'DATA'];
+const usualBands = ['80m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '2m'];
+const frequencies = new Intl.NumberFormat('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 4, useGrouping: false });
+const distances = new Intl.NumberFormat('en-US');
+const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+function load(key) {
+  try { return JSON.parse(localStorage.getItem('pota-picks:' + key) ?? localStorage.getItem('pota-spotter:' + key)); } catch { return null; }
+}
+
+function save(key, value) {
+  try { localStorage.setItem('pota-picks:' + key, JSON.stringify(value)); } catch { /* Storage is optional. */ }
+}
+
+function el(tag, className, value) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (value !== undefined) element.textContent = value;
+  return element;
+}
+
+function setText(id, value) {
+  const node = $(id);
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function status(name, value, tone = '') {
+  setText(name + '-status', value);
+  $(name + '-dot').className = 'status-dot' + (tone ? ' ' + tone : '');
+}
+
+const savedModes = load('modes');
+const state = {
+  station: readGrid(load('grid')), modes: new Set(Array.isArray(savedModes) ? savedModes : []), band: '',
+  demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
+};
+let stopReports;
+let subscribedGrid;
+let refreshPending;
+const readFeed = makeFeedReader();
+let locationRequest = 0;
+let modeSignature = '';
+let bandSignature = '';
+let tableSignature = '';
+let activitySignature = '';
+
+function now() { return state.demo?.time ?? Date.now(); }
+function station() { return state.demo ? state.sampleStation : state.station; }
+
+function syncReports() {
+  const grid = !state.demo && state.station ? state.station.grid.slice(0, 4) : '';
+  if (grid === subscribedGrid) return;
+  subscribedGrid = grid;
+  stopReports?.();
+  stopReports = null;
+  state.reports.clear();
+  state.reporterStatus = '';
+  if (!grid) return;
+  try {
+    stopReports = watchReports(grid, (message) => {
+      if (grid !== subscribedGrid) return;
+      const report = parseReception(message);
+      const time = Date.now();
+      if (!report || time - report.time > REPORT_WINDOW || report.time > time + 60_000) return;
+      state.reports.set(report.id, report);
+      if (state.reports.size > 25_000) state.reports.delete(state.reports.keys().next().value);
+    }, (nextStatus) => {
+      if (grid !== subscribedGrid) return;
+      state.reporterStatus = nextStatus;
+      render();
+    });
+  } catch {
+    state.reporterStatus = 'Unavailable';
+  }
+}
+
+function showStation(message) {
+  $('station-grid').value = station()?.grid ?? '';
+  $('station-grid').removeAttribute('aria-invalid');
+  setText('station-message', message ?? (station() ? 'Ranking for ' + station().grid : 'Enter your Maidenhead grid.'));
+}
+
+function setStation(value) {
+  if (state.demo) state.sampleStation = value;
+  else {
+    state.station = value;
+    save('grid', value.grid);
+  }
+  showStation();
+  syncReports();
+  render();
+}
+
+async function refresh() {
+  if (state.demo || refreshPending) return refreshPending;
+  $('refresh').disabled = true;
+  const requests = [
+    readFeed('spots').then((data) => { state.spots = data; render(); }),
+    Promise.all([readFeed('kp'), readFeed('flux')]).then((data) => { state.noaa = data; render(); }),
+  ];
+  refreshPending = Promise.all(requests).finally(() => {
+    refreshPending = null;
+    $('refresh').disabled = Boolean(state.demo);
+    render();
+  });
+  return refreshPending;
+}
+
+function renderFilters(spots) {
+  const modes = [...new Set([...usualModes, ...spots.map((spot) => spot.mode), ...state.modes])];
+  const checked = [...state.modes].sort();
+  const nextModeSignature = JSON.stringify([modes, checked]);
+  if (nextModeSignature !== modeSignature) {
+    const focusedValue = $('mode-list').contains(document.activeElement) ? document.activeElement.value : '';
+    modeSignature = nextModeSignature;
+    const options = modes.map((mode) => {
+      const label = el('label');
+      const input = el('input');
+      input.type = 'checkbox';
+      input.value = mode;
+      input.checked = state.modes.has(mode);
+      label.append(input, mode);
+      return label;
+    });
+    $('mode-list').replaceChildren(...options);
+    if (focusedValue) options.find((option) => option.firstChild.value === focusedValue)?.firstChild.focus();
+  }
+  const label = checked.length === 0 ? 'All modes' : checked.length === 1 ? checked[0] : checked.length + ' modes';
+  setText('mode-summary', label);
+
+  const knownBands = new Set([...usualBands, ...spots.map((spot) => spot.band), state.band]);
+  const bands = BANDS.map(([band]) => band).filter((band) => knownBands.has(band));
+  if (knownBands.has('Other')) bands.push('Other');
+  const nextBandSignature = bands.join(',');
+  if (nextBandSignature !== bandSignature) {
+    bandSignature = nextBandSignature;
+    $('band-filter').replaceChildren(new Option('All bands', ''), ...bands.map((band) => new Option(band, band)));
+  }
+  $('band-filter').value = state.band;
+}
+
+function parkLink(ref, label, className) {
+  const link = el('a', className, label);
+  link.href = 'https://pota.app/park/' + encodeURIComponent(ref);
+  link.target = '_blank';
+  link.rel = 'noopener';
+  return link;
+}
+
+function spotRow(spot, index, hasStation) {
+  const row = el('tr');
+  const rank = el('td', 'rank', hasStation && spot.score !== null ? String(index + 1).padStart(2, '0') : '—');
+  const park = el('td');
+  const sub = el('span', 'row-sub');
+  sub.append(parkLink(spot.ref, spot.name, 'park-link'));
+  const refs = el('span', 'ref-links');
+  refs.append(...spot.refs.map((ref) => parkLink(ref, ref)));
+  if (spot.region) refs.append(el('span', '', spot.region));
+  park.append(el('span', 'row-main technical', spot.call), sub, refs);
+
+  const tuning = el('td');
+  const tag = el('span', 'mode-tag', spot.mode);
+  tag.dataset.mode = spot.mode;
+  const tuningSub = el('span', 'row-sub');
+  tuningSub.append(tag, spot.band === 'Other' ? '' : spot.band);
+  tuning.append(el('span', 'row-main technical', frequencies.format(spot.khz / 1000) + ' MHz'), tuningSub);
+
+  const path = el('td');
+  if (spot.km === undefined) path.append(el('span', 'row-sub', '—'));
+  else {
+    const direction = bearings[Math.round(spot.azimuth / 45) % 8];
+    path.append(el('span', 'row-main', distances.format(Math.round(spot.km)) + ' km ' + direction));
+  }
+  const evidence = el('span', spot.evidence?.kind === 'direct' ? 'row-sub direct' : 'row-sub', spot.label);
+  if (spot.evidence?.detail) evidence.title = spot.evidence.detail;
+  path.append(evidence);
+
+  const age = el('td', 'age');
+  const seen = el('time', 'row-main', spot.age < 1 ? '<1 min' : Math.floor(spot.age) + ' min');
+  seen.dateTime = new Date(spot.time).toISOString();
+  seen.title = new Date(spot.time).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+  if (spot.comments) seen.title += '\n' + spot.comments;
+  age.append(seen);
+
+  const score = el('td');
+  const tone = spot.score >= 73 ? ' strong' : spot.score >= 55 ? ' moderate' : '';
+  const value = el('span', 'score' + tone, spot.score === null ? '—' : spot.score);
+  value.title = spot.score === null ? 'No path score available' : 'Relative contact score, 1–99';
+  score.append(value);
+  row.append(rank, park, tuning, path, age, score);
+  return row;
+}
+
+function renderSpots(spots, visible, currentStation) {
+  const count = visible.length;
+  const total = spots.length;
+  const summary = count + (count === 1 ? ' spot' : ' spots') + (count !== total ? ' of ' + total : '')
+    + (currentStation ? ' · ' + currentStation.grid : ' · Newest first');
+  setText('spot-summary', !state.spots && !state.demo ? 'Loading active spots…' : summary);
+  $('spots-table').hidden = count === 0;
+  $('empty-spots').hidden = count > 0;
+  if (!count) {
+    let title = 'No active spots';
+    let description = 'Activations will appear here as they are spotted.';
+    if (!state.demo && !state.spots) {
+      title = 'Loading spots';
+      description = 'Fetching the latest activity from Parks on the Air.';
+    } else if (!state.demo && (state.spots.stale || !state.spots.data)) {
+      title = 'Live POTA spots unavailable';
+      description = 'Refresh to retry, or choose Try sample data to explore the ranking.';
+    } else if (total) {
+      title = 'No spots match these filters';
+      description = 'Select another band or clear your mode filters.';
+    }
+    setText('empty-title', title);
+    setText('empty-description', description);
+  }
+  const fingerprint = JSON.stringify([currentStation?.grid, visible.map((spot) =>
+    [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments])]);
+  if (fingerprint === tableSignature) return;
+  tableSignature = fingerprint;
+  const previousLink = $('spot-list').contains(document.activeElement) ? document.activeElement : null;
+  const rows = visible.map((spot, i) => {
+    const row = spotRow(spot, i, Boolean(currentStation));
+    row.dataset.spot = spot.id;
+    return row;
+  });
+  const previousId = previousLink?.closest('tr')?.dataset.spot;
+  $('spot-list').replaceChildren(...rows);
+  if (previousId) {
+    const row = rows.find((item) => item.dataset.spot === previousId);
+    [...(row?.querySelectorAll('a') ?? [])].find((link) => link.href === previousLink.href && link.textContent === previousLink.textContent)?.focus();
+  }
+}
+
+function renderConditions(activity, currentStation, conditions) {
+  setText('conditions-location', currentStation ? 'Reception in ' + currentStation.grid.slice(0, 4) : 'Set a grid to see local activity.');
+  setText('solar-value', conditions.flux ? String(Math.round(conditions.flux.value)) : '—');
+  setText('solar-caption', conditions.flux?.stale ? 'Cached F10.7 in sfu' : 'F10.7 in sfu');
+  setText('kp-value', conditions.kp ? conditions.kp.value.toFixed(2) : '—');
+  setText('kp-caption', conditions.kp?.stale ? 'Cached Kp' : 'Geomagnetic activity');
+  const relevant = new Set([...usualBands, ...activity.keys()]);
+  const bands = BANDS.map(([band]) => band).filter((band) => relevant.has(band));
+  bands.push(...[...activity.keys()].filter((band) => !bands.includes(band)));
+  const counts = bands.map((band) => activity.get(band)?.length ?? 0);
+  const hasReports = counts.some(Boolean);
+  const known = currentStation && (hasReports || state.demo || state.reporterStatus === 'Connected');
+  const signature = JSON.stringify([bands, counts, Boolean(known), state.band]);
+  if (signature !== activitySignature) {
+    activitySignature = signature;
+    const peak = Math.max(1, ...counts);
+    const rows = bands.map((band, index) => {
+      const count = counts[index];
+      const value = known ? String(count) : '—';
+      const row = el('button', 'band-row');
+      row.type = 'button';
+      row.dataset.band = band;
+      row.setAttribute('aria-pressed', String(state.band === band));
+      row.setAttribute('aria-label', band + ', ' + (known ? count + ' reports' : 'waiting for reports'));
+      const meter = el('meter');
+      meter.max = peak;
+      meter.value = count;
+      meter.setAttribute('aria-hidden', 'true');
+      row.append(el('span', '', band), meter, el('span', '', value));
+      return row;
+    });
+    const list = $('band-list');
+    const focusedBand = list.contains(document.activeElement) ? document.activeElement.dataset.band : null;
+    list.replaceChildren(...rows);
+    if (focusedBand) rows.find((row) => row.dataset.band === focusedBand)?.focus();
+  }
+  let note = 'Reports sent from or heard in your four-character grid appear here.';
+  if (hasReports) note = 'Counts include all reception modes. Select a band to filter the spot list.';
+  else if (known) note = 'Waiting for reports from or heard in your grid. Live reports build up as they arrive.';
+  setText('band-note', note);
+}
+
+function render() {
+  const time = now();
+  const currentStation = station();
+  for (const [id, report] of state.reports) {
+    if (Date.now() - report.time > REPORT_WINDOW) state.reports.delete(id);
+  }
+  const reception = state.demo ? state.demo.data.reports.map(parseReception).filter(Boolean) : state.reports.values();
+  const activity = localActivity(reception, currentStation, time);
+  const conditions = readConditions(state.demo?.data.conditions ?? state.noaa, time);
+  const spots = activeSpots(state.demo?.data.rows ?? state.spots?.data, time);
+  const filtered = spots.filter((spot) => (!state.modes.size || state.modes.has(spot.mode)) && (!state.band || state.band === spot.band));
+  const ranked = rankSpots(filtered, currentStation, activity, conditions, time);
+  renderFilters(spots);
+  renderSpots(spots, ranked, currentStation);
+  renderConditions(activity, currentStation, conditions);
+  if (state.demo) {
+    status('pota', 'Sample', 'attention');
+    status('psk', 'Sample', 'attention');
+    status('noaa', 'Sample', 'attention');
+    return;
+  }
+  if (!state.spots) status('pota', 'Loading');
+  else if (!state.spots.data) status('pota', 'Unavailable', 'attention');
+  else status('pota', (state.spots.stale ? 'Cached ' : 'Updated ') + clock.format(state.spots.fetchedAt), state.spots.stale ? 'attention' : 'good');
+  const receptionCount = [...activity.values()].reduce((total, reports) => total + reports.length, 0);
+  if (!currentStation) status('psk', 'Set your grid');
+  else if (state.reporterStatus === 'Connected') status('psk', receptionCount ? receptionCount + ' local reports' : 'Listening', 'good');
+  else status('psk', state.reporterStatus || 'Connecting', ['Connecting', ''].includes(state.reporterStatus) ? '' : 'attention');
+  if (!state.noaa) status('noaa', 'Loading');
+  else if (!conditions.kp && !conditions.flux) status('noaa', 'Unavailable', 'attention');
+  else if (!conditions.kp || !conditions.flux || conditions.kp.stale || conditions.flux.stale) status('noaa', 'Partial or cached', 'attention');
+  else status('noaa', 'Current', 'good');
+}
+
+$('station-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  locationRequest += 1;
+  $('locate').disabled = false;
+  const value = readGrid($('station-grid').value);
+  if (value) setStation(value);
+  else {
+    $('station-grid').setAttribute('aria-invalid', 'true');
+    setText('station-message', 'Use a grid such as DM79 or DM79LX.');
+    $('station-grid').focus();
+  }
+});
+
+$('locate').addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    setText('station-message', 'Location is unavailable. Enter your grid.');
+    return;
+  }
+  const request = ++locationRequest;
+  $('locate').disabled = true;
+  setText('station-message', 'Finding your grid…');
+  navigator.geolocation.getCurrentPosition(({ coords }) => {
+    if (request !== locationRequest) return;
+    $('locate').disabled = false;
+    setStation(readGrid(makeGrid(coords.latitude, coords.longitude)));
+  }, () => {
+    if (request !== locationRequest) return;
+    $('locate').disabled = false;
+    setText('station-message', 'Could not get your location. Enter your grid.');
+  }, { timeout: 12_000, maximumAge: 300_000 });
+});
+
+$('mode-list').addEventListener('change', (event) => {
+  const { value, checked } = event.target;
+  if (checked) state.modes.add(value);
+  else state.modes.delete(value);
+  save('modes', [...state.modes]);
+  render();
+});
+$('clear-modes').addEventListener('click', () => {
+  state.modes.clear();
+  save('modes', []);
+  render();
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!$('mode-picker').contains(event.target)) $('mode-picker').open = false;
+});
+$('mode-picker').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && $('mode-picker').open) {
+    $('mode-picker').open = false;
+    $('mode-summary').focus();
+  }
+});
+$('band-filter').addEventListener('change', (event) => {
+  state.band = event.target.value;
+  render();
+});
+$('band-list').addEventListener('click', (event) => {
+  const band = event.target.closest('button')?.dataset.band;
+  if (!band) return;
+  state.band = state.band === band ? '' : band;
+  render();
+});
+$('refresh').addEventListener('click', refresh);
+$('demo-toggle').addEventListener('click', () => {
+  locationRequest += 1;
+  $('locate').disabled = false;
+  if (state.demo) state.demo = null;
+  else {
+    const time = Date.now();
+    state.demo = { time, data: demoData(time) };
+    state.sampleStation = readGrid(demoGrid);
+  }
+  $('demo-toggle').setAttribute('aria-pressed', String(Boolean(state.demo)));
+  setText('demo-toggle', state.demo ? 'Back to live feeds' : 'Try sample data');
+  $('environment').classList.toggle('sample', Boolean(state.demo));
+  $('environment').lastElementChild.textContent = state.demo ? 'Sample data' : 'Live feeds';
+  $('refresh').disabled = Boolean(state.demo || refreshPending);
+  showStation();
+  syncReports();
+  render();
+  if (!state.demo) refresh();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    render();
+    refresh();
+  }
+});
+window.addEventListener('pagehide', () => {
+  stopReports?.();
+  subscribedGrid = undefined;
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    syncReports();
+    refresh();
+    render();
+  }
+});
+
+showStation();
+syncReports();
+render();
+refresh();
+setInterval(() => { if (!document.hidden && !state.demo) render(); }, 5000);
+setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
