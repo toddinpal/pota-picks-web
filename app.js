@@ -104,15 +104,37 @@ function setStation(value) {
   render();
 }
 
+function refreshDueAt() {
+  return Math.max(nextRefreshAt, state.spots?.nextRequestAt ?? 0);
+}
+
+function updateRefreshCountdown() {
+  if (state.demo || document.hidden) {
+    setText('refresh-countdown', 'Paused');
+    return;
+  }
+  const seconds = Math.ceil((refreshDueAt() - Date.now()) / 1000);
+  if (refreshPending || seconds <= 0) {
+    setText('refresh-countdown', 'Updating…');
+    return;
+  }
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = String(seconds % 60).padStart(2, '0');
+  const duration = hours ? hours + ':' + String(minutes).padStart(2, '0') + ':' + remainder : minutes + ':' + remainder;
+  setText('refresh-countdown', 'Next in ' + duration);
+}
+
 function scheduleRefresh(restart = false) {
   clearTimeout(refreshTimer);
   if (restart) nextRefreshAt = Date.now() + refreshMinutes * 60_000;
-  if (state.demo || document.hidden) return;
+  updateRefreshCountdown();
+  if (state.demo || document.hidden || refreshPending) return;
   refreshTimer = setTimeout(() => {
-    if (state.demo || document.hidden) return;
+    if (state.demo || document.hidden || refreshPending) return;
     refresh();
     scheduleRefresh(true);
-  }, Math.max(0, nextRefreshAt - Date.now()));
+  }, Math.max(0, refreshDueAt() - Date.now()));
 }
 
 async function refresh() {
@@ -126,7 +148,9 @@ async function refresh() {
     refreshPending = null;
     $('refresh').disabled = Boolean(state.demo);
     render();
+    scheduleRefresh();
   });
+  updateRefreshCountdown();
   return refreshPending;
 }
 
@@ -451,4 +475,5 @@ syncReports();
 render();
 refresh();
 scheduleRefresh(true);
+setInterval(() => { if (!document.hidden && !state.demo) updateRefreshCountdown(); }, 1000);
 setInterval(() => { if (!document.hidden && !state.demo) render(); }, 5000);

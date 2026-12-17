@@ -51,7 +51,10 @@
           <input id="refresh-minutes" type="number" min="1" max="1440" step="1" value="1" required>
           <button class="text-button" id="apply-refresh" type="submit" disabled>Apply</button>
         </form>
-        <button class="text-button refresh" id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh now</button>
+        <div class="refresh-actions">
+          <button class="text-button refresh" id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh now</button>
+          <span class="refresh-countdown" id="refresh-countdown" role="timer"></span>
+        </div>
       </div>
     </div>
 

@@ -13,7 +13,7 @@ export function makeFeedReader(fetcher = fetch, now = Date.now) {
     if (entry.pending) return entry.pending;
     const snapshot = () => {
       const usable = entry.fetchedAt !== null && now() - entry.fetchedAt < maxAge;
-      return { data: usable ? entry.data : null, fetchedAt: entry.fetchedAt, stale: entry.stale || !usable };
+      return { data: usable ? entry.data : null, fetchedAt: entry.fetchedAt, nextRequestAt: entry.next, stale: entry.stale || !usable };
     };
     const requestedAt = now();
     if (requestedAt < entry.next) return snapshot();

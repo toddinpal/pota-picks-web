@@ -71,7 +71,9 @@ h1 em { color: var(--green); font-weight: inherit; }
 .refresh-settings { display: flex; align-items: center; gap: 6px; }
 .refresh-settings label { color: var(--ink); font-weight: 650; white-space: nowrap; }
 .refresh-settings input { width: 4.25rem; min-height: 28px; padding: 3px 5px; border: 1px solid #cfd4c9; border-radius: 5px; background: var(--surface); color: var(--ink); }
+.refresh-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .refresh span { font-size: 17px; line-height: 1; }
+.refresh-countdown { font-variant-numeric: tabular-nums; }
 .dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(265px, 305px); gap: 19px; align-items: start; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 3px 8px #25291208; min-width: 0; }
 .panel-heading { padding: 19px 19px 17px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
