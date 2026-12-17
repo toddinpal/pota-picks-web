@@ -45,7 +45,14 @@
       <div><span class="status-dot" id="pota-dot" aria-hidden="true"></span><strong>POTA</strong><span id="pota-status">Loading</span></div>
       <div><span class="status-dot" id="psk-dot" aria-hidden="true"></span><strong>PSK Reporter</strong><span id="psk-status">Set your grid</span></div>
       <div><span class="status-dot" id="noaa-dot" aria-hidden="true"></span><strong>NOAA</strong><span id="noaa-status">Loading</span></div>
-      <button class="text-button refresh" id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh</button>
+      <div class="feed-controls">
+        <form class="refresh-settings" id="refresh-settings">
+          <label for="refresh-minutes">Auto-refresh (min)</label>
+          <input id="refresh-minutes" type="number" min="1" max="1440" step="1" value="1" required>
+          <button class="text-button" id="apply-refresh" type="submit" disabled>Apply</button>
+        </form>
+        <button class="text-button refresh" id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh now</button>
+      </div>
     </div>
 
     <div class="dashboard">

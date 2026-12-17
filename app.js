@@ -37,6 +37,12 @@ function status(name, value, tone = '') {
 }
 
 const savedModes = load('modes');
+const refreshInput = $('refresh-minutes');
+refreshInput.value = load('refreshMinutes') ?? refreshInput.defaultValue;
+if (!refreshInput.validity.valid) refreshInput.value = refreshInput.defaultValue;
+let refreshMinutes = refreshInput.valueAsNumber;
+let nextRefreshAt = 0;
+let refreshTimer;
 const state = {
   station: readGrid(load('grid')), modes: new Set(Array.isArray(savedModes) ? savedModes : []), band: '',
   demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
@@ -96,6 +102,17 @@ function setStation(value) {
   showStation();
   syncReports();
   render();
+}
+
+function scheduleRefresh(restart = false) {
+  clearTimeout(refreshTimer);
+  if (restart) nextRefreshAt = Date.now() + refreshMinutes * 60_000;
+  if (state.demo || document.hidden) return;
+  refreshTimer = setTimeout(() => {
+    if (state.demo || document.hidden) return;
+    refresh();
+    scheduleRefresh(true);
+  }, Math.max(0, nextRefreshAt - Date.now()));
 }
 
 async function refresh() {
@@ -380,6 +397,17 @@ $('band-list').addEventListener('click', (event) => {
   render();
 });
 $('refresh').addEventListener('click', refresh);
+refreshInput.addEventListener('input', () => {
+  $('apply-refresh').disabled = refreshInput.valueAsNumber === refreshMinutes;
+});
+$('refresh-settings').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!refreshInput.reportValidity() || refreshInput.valueAsNumber === refreshMinutes) return;
+  refreshMinutes = refreshInput.valueAsNumber;
+  save('refreshMinutes', refreshMinutes);
+  $('apply-refresh').disabled = true;
+  scheduleRefresh(true);
+});
 $('demo-toggle').addEventListener('click', () => {
   locationRequest += 1;
   $('locate').disabled = false;
@@ -398,23 +426,23 @@ $('demo-toggle').addEventListener('click', () => {
   syncReports();
   render();
   if (!state.demo) refresh();
+  scheduleRefresh(true);
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    render();
-    refresh();
-  }
+  if (!document.hidden) render();
+  scheduleRefresh();
 });
 window.addEventListener('pagehide', () => {
+  clearTimeout(refreshTimer);
   stopReports?.();
   subscribedGrid = undefined;
 });
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) {
     syncReports();
-    refresh();
     render();
+    scheduleRefresh();
   }
 });
 
@@ -422,5 +450,5 @@ showStation();
 syncReports();
 render();
 refresh();
+scheduleRefresh(true);
 setInterval(() => { if (!document.hidden && !state.demo) render(); }, 5000);
-setInterval(() => { if (!document.hidden) refresh(); }, 60_000);

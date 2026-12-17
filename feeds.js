@@ -15,7 +15,8 @@ export function makeFeedReader(fetcher = fetch, now = Date.now) {
       const usable = entry.fetchedAt !== null && now() - entry.fetchedAt < maxAge;
       return { data: usable ? entry.data : null, fetchedAt: entry.fetchedAt, stale: entry.stale || !usable };
     };
-    if (now() < entry.next) return snapshot();
+    const requestedAt = now();
+    if (requestedAt < entry.next) return snapshot();
     entry.pending = (async () => {
       try {
         const response = await fetcher(url, { signal: AbortSignal.timeout(9000), headers: { Accept: 'application/json' } });
@@ -25,10 +26,10 @@ export function makeFeedReader(fetcher = fetch, now = Date.now) {
         entry.data = data;
         entry.fetchedAt = now();
         entry.stale = false;
-        entry.next = now() + interval;
+        entry.next = requestedAt + interval;
       } catch {
         entry.stale = true;
-        entry.next = now() + Math.min(interval, 60_000);
+        entry.next = requestedAt + Math.min(interval, 60_000);
       }
       return snapshot();
     })().finally(() => { entry.pending = null; });

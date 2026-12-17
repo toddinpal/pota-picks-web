@@ -67,7 +67,10 @@ h1 em { color: var(--green); font-weight: inherit; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #8d978b; }
 .status-dot.good { background: #4c7843; }
 .status-dot.attention { background: #ac7428; }
-.refresh { margin-left: auto; }
+.feed-strip > .feed-controls { margin-left: auto; flex-wrap: wrap; gap: 8px 16px; }
+.refresh-settings { display: flex; align-items: center; gap: 6px; }
+.refresh-settings label { color: var(--ink); font-weight: 650; white-space: nowrap; }
+.refresh-settings input { width: 4.25rem; min-height: 28px; padding: 3px 5px; border: 1px solid #cfd4c9; border-radius: 5px; background: var(--surface); color: var(--ink); }
 .refresh span { font-size: 17px; line-height: 1; }
 .dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(265px, 305px); gap: 19px; align-items: start; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 3px 8px #25291208; min-width: 0; }
@@ -169,6 +172,7 @@ footer a { color: var(--muted); text-underline-offset: 2px; }
   .intro { grid-template-columns: 1fr; gap: 17px; padding-block: 24px 18px; }
   .intro p { margin-top: 8px; font-size: 14px; }
   .feed-strip { gap: 8px 13px; }
+  .feed-strip > .feed-controls { margin-left: 0; }
   .panel-heading { flex-wrap: wrap; }
   .filters { justify-content: flex-start; }
   .mode-options { right: auto; left: 0; }
