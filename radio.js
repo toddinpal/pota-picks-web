@@ -214,13 +214,21 @@ function pathEstimate(spot, station, km, conditions, now) {
   return { weight, label };
 }
 
+function compareSignalReports(a, b) {
+  const aSnr = Number.isFinite(a.snr) ? a.snr : -Infinity;
+  const bSnr = Number.isFinite(b.snr) ? b.snr : -Infinity;
+  return aSnr === bSnr ? b.time - a.time : bSnr - aSnr;
+}
+
 function heardEvidence(spot, activity, now) {
   const sameCall = callKey(spot.call);
   let direct = 0;
   let corridor = 0;
-  let bestSnr;
-  const receivers = new Set();
+  const receivers = new Map();
   const paths = new Set();
+  const regionalReports = new Map();
+  const comparePaths = (a, b) => b.weight - a.weight || compareSignalReports(a.report, b.report);
+  const radius = spot.khz >= 50_000 ? 90 : 600;
   for (const { report, inbound, remote } of activity ?? []) {
     const separation = distance(spot.point, remote);
     const fresh = 1 - 0.55 * clamp((now - report.time) / REPORT_WINDOW, 0, 1);
@@ -230,12 +238,16 @@ function heardEvidence(spot, activity, now) {
     if (fromActivator) {
       const snrBonus = Number.isFinite(report.snr) ? clamp((report.snr + 19) / 5, -2, 4) : 0;
       direct = Math.max(direct, 25 * fresh + snrBonus);
-      receivers.add(report.receiver);
-      if (Number.isFinite(report.snr)) bestSnr = Math.max(bestSnr ?? -Infinity, report.snr);
-    } else if (separation <= (spot.khz >= 50_000 ? 90 : 600)) {
-      const radius = spot.khz >= 50_000 ? 90 : 600;
+      const previous = receivers.get(report.receiver);
+      if (!previous || compareSignalReports(report, previous) < 0) receivers.set(report.receiver, report);
+    } else if (separation <= radius) {
       const modeWeight = report.mode === spot.mode ? 1 : 0.55;
-      corridor = Math.max(corridor, (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78));
+      const weight = (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78);
+      corridor = Math.max(corridor, weight);
+      const key = [report.call, report.receiver, report.mode].join(':');
+      const candidate = { report, weight };
+      const previous = regionalReports.get(key);
+      if (!previous || comparePaths(candidate, previous) < 0) regionalReports.set(key, candidate);
       if (report.mode === spot.mode) paths.add(inbound ? report.call : report.receiver);
     }
   }
@@ -243,13 +255,15 @@ function heardEvidence(spot, activity, now) {
     weight: direct + Math.min(receivers.size - 1, 4) * 2,
     label: 'Activator heard in your grid',
     kind: 'direct',
-    detail: receivers.size + (receivers.size === 1 ? ' monitor' : ' monitors') + (bestSnr === undefined ? '' : ' · best ' + (bestSnr > 0 ? '+' : '') + bestSnr + ' dB'),
+    detail: receivers.size + (receivers.size === 1 ? ' monitor' : ' monitors'),
+    reports: [...receivers.values()].sort(compareSignalReports).slice(0, 3),
   };
   if (corridor > 0) return {
     weight: corridor + Math.min(paths.size, 4),
     kind: 'regional',
     label: 'Similar path on ' + spot.band,
     detail: paths.size ? 'Same-mode path evidence' : 'Other-mode path evidence',
+    reports: [...regionalReports.values()].sort(comparePaths).slice(0, 3).map(({ report }) => report),
   };
   return null;
 }

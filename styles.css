@@ -105,6 +105,10 @@ tr:not(:first-child):hover td { background: #fafbf4; }
 .row-main, .row-sub { display: block; }
 .row-main { font-weight: 700; }
 .row-sub { margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.path-report { overflow-wrap: anywhere; }
+.path-reports summary { width: fit-content; color: var(--green); font-weight: 650; }
+.path-reports ul { margin: 3px 0 0; padding-left: 16px; }
+.path-reports li + li { margin-top: 2px; }
 .row-main.technical { font: 700 13px Consolas, 'Courier New', monospace; white-space: nowrap; }
 .park-link { color: inherit; text-decoration-color: #aab8a9; text-underline-offset: 2px; }
 .park-link:hover { color: var(--green); }

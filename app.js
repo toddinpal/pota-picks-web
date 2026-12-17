@@ -195,6 +195,14 @@ function parkLink(ref, label, className) {
   return link;
 }
 
+function reportText(report, direct) {
+  const signal = Number.isFinite(report.snr)
+    ? (report.snr > 0 ? '+' : '') + report.snr + ' dB SNR'
+    : 'SNR unavailable';
+  const stations = direct ? 'Heard by ' + report.receiver : report.mode + ' · ' + report.call + ' → ' + report.receiver;
+  return stations + ' · ' + signal;
+}
+
 function spotRow(spot, index, hasStation) {
   const row = el('tr');
   const rank = el('td', 'rank', hasStation && spot.score !== null ? String(index + 1).padStart(2, '0') : '—');
@@ -222,6 +230,18 @@ function spotRow(spot, index, hasStation) {
   const evidence = el('span', spot.evidence?.kind === 'direct' ? 'row-sub direct' : 'row-sub', spot.label);
   if (spot.evidence?.detail) evidence.title = spot.evidence.detail;
   path.append(evidence);
+  if (spot.evidence?.reports.length) {
+    const direct = spot.evidence.kind === 'direct';
+    const [first, ...others] = spot.evidence.reports;
+    path.append(el('span', 'row-sub path-report', reportText(first, direct)));
+    if (others.length) {
+      const details = el('details', 'row-sub path-reports');
+      const list = el('ul');
+      list.append(...others.map((report) => el('li', 'path-report', reportText(report, direct))));
+      details.append(el('summary', '', 'More reports'), list);
+      path.append(details);
+    }
+  }
 
   const age = el('td', 'age');
   const seen = el('time', 'row-main', spot.age < 1 ? '<1 min' : Math.floor(spot.age) + ' min');
@@ -264,20 +284,26 @@ function renderSpots(spots, visible, currentStation) {
     setText('empty-description', description);
   }
   const fingerprint = JSON.stringify([currentStation?.grid, visible.map((spot) =>
-    [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments])]);
+    [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments,
+      spot.evidence?.reports.map(({ mode, call, receiver, snr }) => [mode, call, receiver, snr])])]);
   if (fingerprint === tableSignature) return;
   tableSignature = fingerprint;
-  const previousLink = $('spot-list').contains(document.activeElement) ? document.activeElement : null;
+  const list = $('spot-list');
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const previousId = focused?.closest('tr')?.dataset.spot;
+  const expanded = new Set([...list.querySelectorAll('.path-reports[open]')].map((details) => details.closest('tr').dataset.spot));
   const rows = visible.map((spot, i) => {
     const row = spotRow(spot, i, Boolean(currentStation));
     row.dataset.spot = spot.id;
+    const reports = row.querySelector('.path-reports');
+    if (reports && expanded.has(spot.id)) reports.open = true;
     return row;
   });
-  const previousId = previousLink?.closest('tr')?.dataset.spot;
-  $('spot-list').replaceChildren(...rows);
+  list.replaceChildren(...rows);
   if (previousId) {
     const row = rows.find((item) => item.dataset.spot === previousId);
-    [...(row?.querySelectorAll('a') ?? [])].find((link) => link.href === previousLink.href && link.textContent === previousLink.textContent)?.focus();
+    if (focused.matches('.path-reports summary')) row?.querySelector('.path-reports summary')?.focus();
+    else [...(row?.querySelectorAll('a') ?? [])].find((link) => link.href === focused.href && link.textContent === focused.textContent)?.focus();
   }
 }
 
