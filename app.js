@@ -195,15 +195,26 @@ function parkLink(ref, label, className) {
   return link;
 }
 
-function reportText(report, direct) {
+function receptionAge(timestamp, time) {
+  const minutes = Math.floor((time - timestamp) / 60_000);
+  return minutes < 1 ? '<1 min ago' : minutes + ' min ago';
+}
+
+function reportLine(report, direct, time, listItem = false) {
   const signal = Number.isFinite(report.snr)
     ? (report.snr > 0 ? '+' : '') + report.snr + ' dB SNR'
     : 'SNR unavailable';
   const stations = direct ? 'Heard by ' + report.receiver : report.mode + ' · ' + report.call + ' → ' + report.receiver;
-  return stations + ' · ' + signal;
+  const line = el(listItem ? 'li' : 'span', listItem ? 'path-report' : 'row-sub path-report');
+  const age = el('time', 'path-report-age', receptionAge(report.time, time));
+  const timestamp = new Date(report.time);
+  age.dateTime = timestamp.toISOString();
+  age.title = timestamp.toUTCString();
+  line.append(stations + ' · ' + signal + ' · ', age);
+  return line;
 }
 
-function spotRow(spot, index, hasStation) {
+function spotRow(spot, index, hasStation, time) {
   const row = el('tr');
   const rank = el('td', 'rank', hasStation && spot.score !== null ? String(index + 1).padStart(2, '0') : '—');
   const park = el('td');
@@ -233,11 +244,11 @@ function spotRow(spot, index, hasStation) {
   if (spot.evidence?.reports.length) {
     const direct = spot.evidence.kind === 'direct';
     const [first, ...others] = spot.evidence.reports;
-    path.append(el('span', 'row-sub path-report', reportText(first, direct)));
+    path.append(reportLine(first, direct, time));
     if (others.length) {
       const details = el('details', 'row-sub path-reports');
       const list = el('ul');
-      list.append(...others.map((report) => el('li', 'path-report', reportText(report, direct))));
+      list.append(...others.map((report) => reportLine(report, direct, time, true)));
       details.append(el('summary', '', 'More reports'), list);
       path.append(details);
     }
@@ -259,7 +270,7 @@ function spotRow(spot, index, hasStation) {
   return row;
 }
 
-function renderSpots(spots, visible, currentStation) {
+function renderSpots(spots, visible, currentStation, time) {
   const count = visible.length;
   const total = spots.length;
   const summary = count + (count === 1 ? ' spot' : ' spots') + (count !== total ? ' of ' + total : '')
@@ -283,17 +294,23 @@ function renderSpots(spots, visible, currentStation) {
     setText('empty-title', title);
     setText('empty-description', description);
   }
+  const list = $('spot-list');
   const fingerprint = JSON.stringify([currentStation?.grid, visible.map((spot) =>
     [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments,
-      spot.evidence?.reports.map(({ mode, call, receiver, snr }) => [mode, call, receiver, snr])])]);
-  if (fingerprint === tableSignature) return;
+      spot.evidence?.reports.map((report) => [report.mode, report.call, report.receiver, report.snr, report.time])])]);
+  if (fingerprint === tableSignature) {
+    for (const age of list.querySelectorAll('.path-report-age')) {
+      const label = receptionAge(Date.parse(age.dateTime), time);
+      if (age.textContent !== label) age.textContent = label;
+    }
+    return;
+  }
   tableSignature = fingerprint;
-  const list = $('spot-list');
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   const previousId = focused?.closest('tr')?.dataset.spot;
   const expanded = new Set([...list.querySelectorAll('.path-reports[open]')].map((details) => details.closest('tr').dataset.spot));
   const rows = visible.map((spot, i) => {
-    const row = spotRow(spot, i, Boolean(currentStation));
+    const row = spotRow(spot, i, Boolean(currentStation), time);
     row.dataset.spot = spot.id;
     const reports = row.querySelector('.path-reports');
     if (reports && expanded.has(spot.id)) reports.open = true;
@@ -362,7 +379,7 @@ function render() {
   const filtered = spots.filter((spot) => (!state.modes.size || state.modes.has(spot.mode)) && (!state.band || state.band === spot.band));
   const ranked = rankSpots(filtered, currentStation, activity, conditions, time);
   renderFilters(spots);
-  renderSpots(spots, ranked, currentStation);
+  renderSpots(spots, ranked, currentStation, time);
   renderConditions(activity, currentStation, conditions);
   if (state.demo) {
     status('pota', 'Sample', 'attention');
