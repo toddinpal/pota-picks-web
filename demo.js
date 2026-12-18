@@ -38,7 +38,32 @@ export function demoData(now) {
     add(frequency + i * 31, bandMode, 'N' + (i % 9) + 'FXQ', remote, 'W0DEH', 'DM79LW', -4 - i % 15, i * 0.34);
   }
 
-  return { rows, reports, conditions: [
+  const pathReports = {
+    rbn: {
+      spots: [
+        { dxcall: 'W6VKE', mode: 'CW', freq: 14058.1, age: 40, skimmers: [{ call: 'K0SKM', snr: 14 }] },
+        { dxcall: 'N9VQD', mode: 'CW', freq: 10116.2, age: 120, skimmers: [{ call: 'K0SKM', snr: 8 }] },
+      ],
+      locations: [
+        { call: 'K0SKM', grid: 'DM79', source: 'skimmer' },
+        { call: 'W6VKE', grid: 'CM86', source: 'callbook' },
+        { call: 'N9VQD', grid: 'EN51', source: 'callbook' },
+      ],
+    },
+    cluster: {
+      spots: [
+        { dxcall: 'N4VTX', spotter: 'W0VQE', mode: 'SSB', freq: 14271, time: instant(2), comment: '55 CO' },
+        { dxcall: 'W0VQD', spotter: 'W0VQE', mode: 'SSB', freq: 7229, time: instant(3), comment: 'LSB, heard in Colorado' },
+      ],
+      locations: [
+        { call: 'N4VTX', grid: 'EM65', source: 'callbook' },
+        { call: 'W0VQD', grid: 'DM79', source: 'callbook' },
+        { call: 'W0VQE', grid: 'DM79', source: 'callbook' },
+      ],
+    },
+  };
+
+  return { rows, reports, pathReports, conditions: [
     { stale: false, data: [{ time_tag: instant(45), Kp: 2.33 }] },
     { stale: false, data: [{ time_tag: instant(180), flux: 148 }] },
   ] };

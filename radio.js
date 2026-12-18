@@ -1,5 +1,6 @@
 export const REPORT_WINDOW = 20 * 60_000;
 export const SPOT_WINDOW = 30 * 60_000;
+export const REPORT_SOURCES = { psk: 'PSK Reporter', rbn: 'Reverse Beacon Network', cluster: 'DX Cluster' };
 export const BANDS = [
   ['2190m', 135.7, 137.8], ['630m', 472, 479], ['160m', 1800, 2000], ['80m', 3500, 4000],
   ['60m', 5250, 5450], ['40m', 7000, 7300], ['30m', 10100, 10150], ['20m', 14000, 14350],
@@ -148,8 +149,46 @@ export function parseReception(raw) {
   if (!from || !to || !call || !receiver || !Number.isFinite(time) || !(khz > 0) || !Number.isFinite(khz)) return null;
   return {
     id: String(raw.sq ?? [call, receiver, time, khz].join(':')), time, from, to, call, receiver,
-    callKey: callKey(call), khz, band, mode: modeOf(raw.md), snr: number(raw.rp),
+    callKey: callKey(call), khz, band, mode: modeOf(raw.md), snr: number(raw.rp), source: 'psk',
   };
+}
+
+export function parseHamQthReports(source, data, fetchedAt) {
+  const rows = Array.isArray(data?.spots) ? data.spots : [];
+  const locationRows = Array.isArray(data?.locations) ? data.locations : [];
+  const locations = new Map(locationRows.filter((location) => typeof location?.call === 'string')
+    .map((location) => [location.call.trim().toUpperCase(), location]));
+  function locator(call, accuracy) {
+    const location = locations.get(call);
+    return location?.source === accuracy ? readGrid(location.grid) : null;
+  }
+
+  const reports = [];
+  for (const spot of rows) {
+    if (!spot) continue;
+    const call = String(spot.dxcall ?? '').trim().toUpperCase();
+    const khz = number(spot.freq);
+    const age = number(spot.age);
+    const time = source === 'rbn' ? fetchedAt - age * 1000 : utcTime(spot.time);
+    const mode = modeOf(spot.mode);
+    if (!call || !(khz > 0 && Number.isFinite(khz)) || !Number.isFinite(time)) continue;
+    if (source === 'rbn' ? age < 0 || !Array.isArray(spot.skimmers) : mode !== 'SSB') continue;
+    const band = bandAt(khz);
+    // A callbook home grid cannot place a portable transmitter.
+    const from = call.includes('/') ? null : locator(call, 'callbook');
+    const receivers = source === 'rbn' ? spot.skimmers : [{ call: spot.spotter }];
+    for (const item of receivers) {
+      const receiver = String(item?.call ?? '').trim().toUpperCase();
+      const to = locator(receiver, source === 'rbn' ? 'skimmer' : 'callbook');
+      if (!to || receiver.endsWith('-#') || callKey(call) === callKey(receiver)) continue;
+      reports.push({
+        id: [source, call, receiver, mode, khz].join(':'), source, call, callKey: callKey(call), receiver,
+        from, to, khz, band, mode, time, snr: number(item.snr),
+        comment: source === 'cluster' ? String(spot.comment ?? '').trim().slice(0, 140) : '',
+      });
+    }
+  }
+  return reports;
 }
 
 function latestReading(feed, key, maxAge, now) {
@@ -176,11 +215,17 @@ export function localActivity(reports, station, now) {
   const grid = station.grid.slice(0, 4);
   for (const report of reports) {
     if (now - report.time > REPORT_WINDOW || report.time > now + 60_000) continue;
-    const inbound = report.to.grid.startsWith(grid);
-    const outbound = report.from.grid.startsWith(grid);
+    const inGrid = report.to.grid.startsWith(grid);
+    const radius = report.source === 'psk' ? 0 : report.khz >= 50_000 ? 100 : 500;
+    const receiverKm = inGrid || !radius ? 0 : distance(station, report.to);
+    const inbound = inGrid || (radius > 0 && receiverKm <= radius);
+    const fromGrid = report.from?.grid.startsWith(grid);
+    const senderKm = !inbound && radius && report.from && !fromGrid ? distance(station, report.from) : 0;
+    const outbound = !inbound && (fromGrid || (radius > 0 && report.from && senderKm <= radius));
     if (!inbound && !outbound) continue;
     if (!byBand.has(report.band)) byBand.set(report.band, []);
-    byBand.get(report.band).push({ report, inbound, remote: inbound ? report.from : report.to });
+    const nearbyWeight = radius ? 1 - 0.6 * (inbound ? receiverKm : senderKm) / radius : 1;
+    byBand.get(report.band).push({ report, inbound, inGrid, nearbyWeight, remote: inbound ? report.from : report.to });
   }
   return byBand;
 }
@@ -220,12 +265,13 @@ function compareSignalReports(a, b) {
   return aSnr === bSnr ? b.time - a.time : bSnr - aSnr;
 }
 
-function similarReportExamples(orderedPaths) {
-  const byMode = new Map();
+function reportExamples(orderedPaths, groupKey) {
+  const groups = new Map();
   for (const { report } of orderedPaths) {
-    if (!byMode.has(report.mode)) byMode.set(report.mode, report);
+    const key = groupKey(report);
+    if (!groups.has(key)) groups.set(key, report);
   }
-  const examples = new Set(byMode.values());
+  const examples = new Set(groups.values());
   for (const { report } of orderedPaths) {
     if (examples.size >= 3) break;
     examples.add(report);
@@ -241,42 +287,54 @@ function heardEvidence(spot, activity, now) {
   const paths = new Set();
   const regionalReports = new Map();
   const comparePaths = (a, b) => b.weight - a.weight || compareSignalReports(a.report, b.report);
+  const compareDirect = (a, b) => Number(a.report.source === 'cluster') - Number(b.report.source === 'cluster')
+    || Number(b.inGrid) - Number(a.inGrid) || compareSignalReports(a.report, b.report);
   const radius = spot.khz >= 50_000 ? 90 : 600;
-  for (const { report, inbound, remote } of activity ?? []) {
-    const separation = distance(spot.point, remote);
+  for (const { report, inbound, inGrid, nearbyWeight, remote } of activity ?? []) {
+    const separation = remote ? distance(spot.point, remote) : Infinity;
     const fresh = 1 - 0.55 * clamp((now - report.time) / REPORT_WINDOW, 0, 1);
+    const sourceWeight = (report.source === 'cluster' ? 0.52 : 1) * nearbyWeight;
     const fromActivator = inbound && report.callKey === sameCall && report.mode === spot.mode
-      && Math.abs(report.khz - spot.khz) <= (spot.mode === 'CW' ? 1.5 : 3.5) && separation <= 170
+      && Math.abs(report.khz - spot.khz) <= (spot.mode === 'CW' ? 1.5 : 3.5) && (!remote || separation <= 170)
       && report.time >= spot.time - 8 * 60_000;
     if (fromActivator) {
       const snrBonus = Number.isFinite(report.snr) ? clamp((report.snr + 19) / 5, -2, 4) : 0;
-      direct = Math.max(direct, 25 * fresh + snrBonus);
+      const weight = (25 * fresh + snrBonus) * sourceWeight;
+      direct = Math.max(direct, weight);
+      const candidate = { report, weight, inGrid };
       const previous = receivers.get(report.receiver);
-      if (!previous || compareSignalReports(report, previous) < 0) receivers.set(report.receiver, report);
+      if (!previous || compareDirect(candidate, previous) < 0) receivers.set(report.receiver, candidate);
     } else if (separation <= radius) {
       const modeWeight = report.mode === spot.mode ? 1 : 0.55;
-      const weight = (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78);
+      const weight = (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78) * sourceWeight;
       corridor = Math.max(corridor, weight);
-      const key = [report.call, report.receiver, report.mode].join(':');
+      const key = [report.call, report.receiver, report.mode, report.source].join(':');
       const candidate = { report, weight };
       const previous = regionalReports.get(key);
       if (!previous || comparePaths(candidate, previous) < 0) regionalReports.set(key, candidate);
       if (report.mode === spot.mode) paths.add(inbound ? report.call : report.receiver);
     }
   }
-  if (receivers.size) return {
-    weight: direct + Math.min(receivers.size - 1, 4) * 2,
-    label: 'Activator heard in your grid',
-    kind: 'direct',
-    detail: receivers.size + (receivers.size === 1 ? ' monitor' : ' monitors'),
-    reports: [...receivers.values()].sort(compareSignalReports).slice(0, 3),
-  };
+  const regionalWeight = corridor + Math.min(paths.size, 4);
+  if (receivers.size) {
+    const matches = [...receivers.values()].sort(compareDirect);
+    const heard = matches.filter(({ report }) => report.source !== 'cluster');
+    const label = heard.length
+      ? heard.some(({ inGrid }) => inGrid) ? 'Activator heard in your grid' : 'Activator heard near your grid'
+      : 'Activator spotted near your grid';
+    return {
+      weight: Math.max(direct + Math.min(receivers.size - 1, 4) * 2, regionalWeight),
+      label, kind: 'direct',
+      detail: receivers.size + (receivers.size === 1 ? ' reporting station' : ' reporting stations'),
+      reports: reportExamples(matches, (report) => report.source),
+    };
+  }
   if (corridor > 0) return {
-    weight: corridor + Math.min(paths.size, 4),
+    weight: regionalWeight,
     kind: 'regional',
     label: 'Similar path on ' + spot.band,
     detail: paths.size ? 'Same-mode path evidence' : 'Other-mode path evidence',
-    reports: similarReportExamples([...regionalReports.values()].sort(comparePaths)),
+    reports: reportExamples([...regionalReports.values()].sort(comparePaths), (report) => report.mode + ':' + report.source),
   };
   return null;
 }

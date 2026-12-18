@@ -108,6 +108,7 @@ tr:not(:first-child):hover td { background: #fafbf4; }
 .path-report { overflow-wrap: anywhere; }
 .path-report-age { white-space: nowrap; }
 .path-report-location { display: block; margin-top: 1px; }
+.report-source { display: inline-block; margin: 1px 3px 2px 0; padding: 1px 4px; border-radius: 3px; background: #e9ede5; color: #344c3b; font-weight: 700; }
 .path-reports summary { width: fit-content; color: var(--green); font-weight: 650; }
 .path-reports ul { margin: 3px 0 0; padding-left: 16px; }
 .path-reports li + li { margin-top: 2px; }
