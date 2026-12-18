@@ -22,6 +22,14 @@ function save(key, value) {
   try { localStorage.setItem('pota-picks:' + key, JSON.stringify(value)); } catch { /* Storage is optional. */ }
 }
 
+function loadPathModeFilter() {
+  const saved = load('pathModeFilter');
+  const valid = typeof saved?.includeByDefault === 'boolean' && Array.isArray(saved.exceptions);
+  const modes = valid ? saved.exceptions : load('pathModes');
+  const exceptions = new Set(Array.isArray(modes) ? modes.filter((mode) => typeof mode === 'string' && mode) : []);
+  return { includeByDefault: valid ? saved.includeByDefault : exceptions.size === 0, exceptions };
+}
+
 function el(tag, className, value) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -40,7 +48,6 @@ function status(name, value, tone = '') {
 }
 
 const savedModes = load('modes');
-const savedPathModes = load('pathModes');
 const savedExcludedSources = load('excludedRankingSources');
 const refreshInput = $('refresh-minutes');
 refreshInput.value = load('refreshMinutes') ?? refreshInput.defaultValue;
@@ -50,7 +57,7 @@ let nextRefreshAt = 0;
 let refreshTimer;
 const state = {
   station: readGrid(load('grid')), modes: new Set(Array.isArray(savedModes) ? savedModes : []), band: '',
-  pathModes: new Set(Array.isArray(savedPathModes) ? savedPathModes.filter((mode) => typeof mode === 'string' && mode) : []),
+  pathModeFilter: loadPathModeFilter(),
   excludedSources: new Set(Array.isArray(savedExcludedSources)
     ? savedExcludedSources.filter((source) => typeof source === 'string' && Object.hasOwn(rankingSourceLabels, source)) : []),
   demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
@@ -68,6 +75,22 @@ let activitySignature = '';
 
 function now() { return state.demo?.time ?? Date.now(); }
 function station() { return state.demo ? state.sampleStation : state.station; }
+
+function allPathModesSelected() {
+  const { includeByDefault, exceptions } = state.pathModeFilter;
+  return includeByDefault && exceptions.size === 0;
+}
+
+function includesPathMode(mode) {
+  const { includeByDefault, exceptions } = state.pathModeFilter;
+  return includeByDefault ? !exceptions.has(mode) : exceptions.has(mode);
+}
+
+function savePathModeFilter() {
+  const { includeByDefault, exceptions } = state.pathModeFilter;
+  save('pathModeFilter', { includeByDefault, exceptions: [...exceptions] });
+  render();
+}
 
 function syncReports() {
   const grid = !state.demo && state.station ? state.station.grid.slice(0, 4) : '';
@@ -216,10 +239,13 @@ function renderFilters(spots, availablePathModes) {
   renderModeChoices($('mode-list'), modes, state.modes);
   setText('mode-summary', !state.modes.size ? 'All modes' : state.modes.size === 1 ? [...state.modes][0] : state.modes.size + ' modes');
 
-  renderModeChoices($('path-mode-list'), [...availablePathModes], state.pathModes);
-  const pathCount = state.pathModes.size;
-  setText('path-mode-summary', pathCount ? 'Path modes (' + pathCount + ')' : 'Path modes');
-  $('clear-path-modes').disabled = !pathCount;
+  const pathOptions = [...availablePathModes];
+  const included = new Set(pathOptions.filter(includesPathMode));
+  const allPathModes = allPathModesSelected();
+  renderModeChoices($('path-mode-list'), pathOptions, included);
+  setText('path-mode-summary', allPathModes ? 'Path modes' : 'Path modes (' + included.size + ')');
+  $('include-all-path-modes').disabled = allPathModes;
+  $('exclude-all-path-modes').disabled = !state.pathModeFilter.includeByDefault && state.pathModeFilter.exceptions.size === 0;
 
   const knownBands = new Set([...usualBands, ...spots.map((spot) => spot.band), state.band]);
   const bands = BANDS.map(([band]) => band).filter((band) => knownBands.has(band));
@@ -458,13 +484,13 @@ function render() {
       ...polledReportSources.flatMap((name) => parsePathReports(name, state.demo.data.pathReports?.[name], time))]
     : [...state.reports.values(), ...state.externalReports.values()];
   const activity = localActivity(reception, currentStation, time);
-  const { excludedSources, pathModes } = state;
-  const rankingActivity = excludedSources.size || pathModes.size ? new Map([...activity].map(([band, reports]) => [
-    band, reports.filter(({ report }) => !excludedSources.has(report.source) && (!pathModes.size || pathModes.has(report.mode))),
+  const { excludedSources, pathModeFilter } = state;
+  const rankingActivity = excludedSources.size || !allPathModesSelected() ? new Map([...activity].map(([band, reports]) => [
+    band, reports.filter(({ report }) => !excludedSources.has(report.source) && includesPathMode(report.mode)),
   ])) : activity;
   const conditions = readConditions(state.demo?.data.conditions ?? state.noaa, time);
   const rankingConditions = excludedSources.has('noaa') ? null : conditions;
-  const availablePathModes = new Set([...usualPathModes, ...pathModes]);
+  const availablePathModes = new Set([...usualPathModes, ...pathModeFilter.exceptions]);
   const counts = { psk: 0, rbn: 0, cluster: 0, wsprnet: 0 };
   for (const reports of activity.values()) {
     for (const { report } of reports) {
@@ -537,24 +563,30 @@ $('locate').addEventListener('click', () => {
   }, { timeout: 12_000, maximumAge: 300_000 });
 });
 
-for (const [listId, resetId, setting] of [
-  ['mode-list', 'clear-modes', 'modes'],
-  ['path-mode-list', 'clear-path-modes', 'pathModes'],
-]) {
-  const selected = state[setting];
-  const reset = $(resetId);
-  $(listId).addEventListener('change', (event) => {
-    const { value, checked } = event.target;
-    if (checked) selected.add(value);
-    else selected.delete(value);
-    save(setting, [...selected]);
-    render();
-  });
-  reset.addEventListener('click', () => {
-    selected.clear();
-    save(setting, []);
-    render();
-    if (reset.disabled) reset.closest('details').querySelector('summary').focus();
+$('mode-list').addEventListener('change', (event) => {
+  const { value, checked } = event.target;
+  if (checked) state.modes.add(value);
+  else state.modes.delete(value);
+  save('modes', [...state.modes]);
+  render();
+});
+$('clear-modes').addEventListener('click', () => {
+  state.modes.clear();
+  save('modes', []);
+  render();
+});
+$('path-mode-list').addEventListener('change', (event) => {
+  const { value, checked } = event.target;
+  const { includeByDefault, exceptions } = state.pathModeFilter;
+  if (checked === includeByDefault) exceptions.delete(value);
+  else exceptions.add(value);
+  savePathModeFilter();
+});
+for (const [buttonId, includeByDefault] of [['include-all-path-modes', true], ['exclude-all-path-modes', false]]) {
+  $(buttonId).addEventListener('click', () => {
+    state.pathModeFilter = { includeByDefault, exceptions: new Set() };
+    savePathModeFilter();
+    $('path-mode-summary').focus();
   });
 }
 $('source-list').addEventListener('change', (event) => {

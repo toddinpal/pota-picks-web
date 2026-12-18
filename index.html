@@ -77,9 +77,15 @@
             <details class="filter-picker" id="path-mode-picker" name="spot-filters">
               <summary id="path-mode-summary">Path modes</summary>
               <div class="filter-options">
-                <div class="filter-heading"><strong>Path report modes</strong><button class="text-button" id="clear-path-modes" type="button">Use all</button></div>
+                <div class="filter-heading path-mode-heading">
+                  <strong>Path report modes</strong>
+                  <div class="path-mode-actions">
+                    <button class="text-button" id="include-all-path-modes" type="button">Use all</button>
+                    <button class="text-button" id="exclude-all-path-modes" type="button">Use none</button>
+                  </div>
+                </div>
                 <div class="filter-list" id="path-mode-list" role="group" aria-label="Report modes used in rankings" aria-describedby="path-mode-help"></div>
-                <p class="filter-help" id="path-mode-help">Choose report modes for scores and Path. Leave all unchecked to use every mode.</p>
+                <p class="filter-help" id="path-mode-help">Checked modes count in ranking scores and Path reports.</p>
               </div>
             </details>
             <details class="filter-picker" id="source-picker" name="spot-filters">
