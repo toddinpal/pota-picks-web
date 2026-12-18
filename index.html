@@ -6,13 +6,16 @@
   <meta name="theme-color" content="#172d24">
   <meta name="description" content="Find the activators you're most likely to work. Rank live Parks on the Air spots from your grid using reception reports and band conditions.">
   <title>POTA Picks</title>
-  <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./styles.css?v=1.1.0">
+  <script type="module" src="./app.js?v=1.1.0"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell topbar-content">
-      <a class="wordmark" href="./" aria-label="POTA Picks home"><span class="brand-mark" aria-hidden="true"><i></i></span>POTA <strong>Picks</strong></a>
+      <div class="brand">
+        <a class="wordmark" href="./" aria-label="POTA Picks home"><span class="brand-mark" aria-hidden="true"><i></i></span>POTA <strong>Picks</strong></a>
+        <span class="app-version" id="app-version">v1.1.0</span>
+      </div>
       <div class="top-actions">
         <span class="environment" id="environment"><i aria-hidden="true"></i><span>Live feeds</span></span>
         <button class="button button-inverse" id="demo-toggle" type="button" aria-pressed="false">Try sample data</button>
@@ -65,38 +68,12 @@
       <section class="panel spot-panel" aria-labelledby="spots-title">
         <div class="panel-heading">
           <div><h2 id="spots-title">Ranked spots</h2><p id="spot-summary" role="status">Loading active spots…</p></div>
-          <div class="filters">
-            <details class="filter-picker" id="mode-picker" name="spot-filters">
-              <summary id="mode-summary">All modes</summary>
-              <div class="filter-options">
-                <div class="filter-heading"><strong>Activator modes</strong><button class="text-button" id="clear-modes" type="button">Clear</button></div>
-                <div class="filter-list" id="mode-list"></div>
-              </div>
-            </details>
-            <select id="band-filter" aria-label="Filter by band"><option value="">All bands</option></select>
-            <details class="filter-picker" id="path-mode-picker" name="spot-filters">
-              <summary id="path-mode-summary">Path modes</summary>
-              <div class="filter-options">
-                <div class="filter-heading path-mode-heading">
-                  <strong>Path report modes</strong>
-                  <div class="path-mode-actions">
-                    <button class="text-button" id="include-all-path-modes" type="button">Use all</button>
-                    <button class="text-button" id="exclude-all-path-modes" type="button">Use none</button>
-                  </div>
-                </div>
-                <div class="filter-list" id="path-mode-list" role="group" aria-label="Report modes used in rankings" aria-describedby="path-mode-help"></div>
-                <p class="filter-help" id="path-mode-help">Checked modes count in ranking scores and Path reports.</p>
-              </div>
-            </details>
-            <details class="filter-picker" id="source-picker" name="spot-filters">
-              <summary id="source-summary">Ranking sources</summary>
-              <div class="filter-options">
-                <div class="filter-heading"><strong>Ranking sources</strong><button class="text-button" id="include-all-sources" type="button">Use all</button></div>
-                <div class="filter-list" id="source-list" role="group" aria-label="Feeds used in rankings" aria-describedby="source-help"></div>
-                <p class="filter-help" id="source-help">Applies to ranking scores and Path reports.</p>
-              </div>
-            </details>
-          </div>
+          <button class="text-button" id="reset-filters" type="button" hidden>Reset filters</button>
+        </div>
+        <div class="filters" id="spot-filters" role="group" aria-label="Spot filters"></div>
+        <div class="path-notice" id="path-notice" hidden>
+          <span id="path-notice-text" role="status"></span>
+          <button class="text-button" id="reset-evidence" type="button" hidden>Reset evidence filters</button>
         </div>
 
         <div class="table-scroll">

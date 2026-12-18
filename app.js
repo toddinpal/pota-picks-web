@@ -4,7 +4,7 @@ import { demoData, demoGrid } from './demo.js';
 import { makeFeedReader } from './feeds.js';
 
 const $ = (id) => document.getElementById(id);
-const usualModes = ['SSB', 'CW', 'FT8', 'FT4', 'FM', 'AM', 'RTTY', 'JS8', 'DATA'];
+const usualModes = ['CW', 'SSB', 'FT8', 'FT4', 'FM', 'AM', 'RTTY', 'JS8', 'DATA'];
 const usualPathModes = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'WSPR', 'JS8', 'PSK31', 'PSK63', 'VARAC', 'FM', 'AM'];
 const usualBands = ['80m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '2m'];
 const frequencies = new Intl.NumberFormat('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 4, useGrouping: false });
@@ -13,6 +13,7 @@ const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-dig
 const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const polledReportSources = ['rbn', 'cluster', 'wsprnet'];
 const rankingSourceLabels = { ...REPORT_SOURCES, noaa: 'NOAA space weather' };
+const checklistKeys = { activator: 'activatorModeFilter', path: 'pathModeFilter', sources: 'rankingSourceFilter' };
 
 function load(key) {
   try { return JSON.parse(localStorage.getItem('pota-picks:' + key) ?? localStorage.getItem('pota-spotter:' + key)); } catch { return null; }
@@ -22,12 +23,12 @@ function save(key, value) {
   try { localStorage.setItem('pota-picks:' + key, JSON.stringify(value)); } catch { /* Storage is optional. */ }
 }
 
-function loadPathModeFilter() {
-  const saved = load('pathModeFilter');
+function loadChecklist(key, legacyKey, legacyExclusions = false) {
+  const saved = load(key);
   const valid = typeof saved?.includeByDefault === 'boolean' && Array.isArray(saved.exceptions);
-  const modes = valid ? saved.exceptions : load('pathModes');
-  const exceptions = new Set(Array.isArray(modes) ? modes.filter((mode) => typeof mode === 'string' && mode) : []);
-  return { includeByDefault: valid ? saved.includeByDefault : exceptions.size === 0, exceptions };
+  const values = valid ? saved.exceptions : load(legacyKey);
+  const exceptions = new Set(Array.isArray(values) ? values.filter((value) => typeof value === 'string' && value) : []);
+  return { includeByDefault: valid ? saved.includeByDefault : legacyExclusions || !exceptions.size, exceptions };
 }
 
 function el(tag, className, value) {
@@ -47,8 +48,6 @@ function status(name, value, tone = '') {
   $(name + '-dot').className = 'status-dot' + (tone ? ' ' + tone : '');
 }
 
-const savedModes = load('modes');
-const savedExcludedSources = load('excludedRankingSources');
 const refreshInput = $('refresh-minutes');
 refreshInput.value = load('refreshMinutes') ?? refreshInput.defaultValue;
 if (!refreshInput.validity.valid) refreshInput.value = refreshInput.defaultValue;
@@ -56,10 +55,12 @@ let refreshMinutes = refreshInput.valueAsNumber;
 let nextRefreshAt = 0;
 let refreshTimer;
 const state = {
-  station: readGrid(load('grid')), modes: new Set(Array.isArray(savedModes) ? savedModes : []), band: '',
-  pathModeFilter: loadPathModeFilter(),
-  excludedSources: new Set(Array.isArray(savedExcludedSources)
-    ? savedExcludedSources.filter((source) => typeof source === 'string' && Object.hasOwn(rankingSourceLabels, source)) : []),
+  station: readGrid(load('grid')), band: '',
+  checklists: {
+    activator: loadChecklist(checklistKeys.activator, 'modes'),
+    path: loadChecklist(checklistKeys.path, 'pathModes'),
+    sources: loadChecklist(checklistKeys.sources, 'excludedRankingSources', true),
+  },
   demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
   externalReports: new Map(), reportFeeds: {},
 };
@@ -68,28 +69,28 @@ let subscribedGrid;
 let refreshPending;
 const readFeed = makeFeedReader();
 let locationRequest = 0;
-const modeSignatures = new WeakMap();
-let bandSignature = '';
 let tableSignature = '';
 let activitySignature = '';
 
 function now() { return state.demo?.time ?? Date.now(); }
 function station() { return state.demo ? state.sampleStation : state.station; }
 
-function allPathModesSelected() {
-  const { includeByDefault, exceptions } = state.pathModeFilter;
-  return includeByDefault && exceptions.size === 0;
+function checklistIncludes(checklist, value) {
+  return checklist.includeByDefault ? !checklist.exceptions.has(value) : checklist.exceptions.has(value);
 }
 
-function includesPathMode(mode) {
-  const { includeByDefault, exceptions } = state.pathModeFilter;
-  return includeByDefault ? !exceptions.has(mode) : exceptions.has(mode);
+function isChecklistDefault(checklist, includeByDefault) {
+  return checklist.includeByDefault === includeByDefault && !checklist.exceptions.size;
 }
 
-function savePathModeFilter() {
-  const { includeByDefault, exceptions } = state.pathModeFilter;
-  save('pathModeFilter', { includeByDefault, exceptions: [...exceptions] });
-  render();
+function saveChecklist(key) {
+  const { includeByDefault, exceptions } = state.checklists[key];
+  save(checklistKeys[key], { includeByDefault, exceptions: [...exceptions] });
+}
+
+function resetChecklist(key, includeByDefault = true) {
+  state.checklists[key] = { includeByDefault, exceptions: new Set() };
+  saveChecklist(key);
 }
 
 function syncReports() {
@@ -216,64 +217,111 @@ async function refresh() {
   return refreshPending;
 }
 
-function renderModeChoices(list, modes, selected) {
-  const signature = JSON.stringify([modes, [...selected].sort()]);
-  if (modeSignatures.get(list) === signature) return;
-  modeSignatures.set(list, signature);
-  const focusedValue = list.contains(document.activeElement) ? document.activeElement.value : '';
-  const options = modes.map((mode) => {
-    const label = el('label');
-    const input = el('input');
-    input.type = 'checkbox';
-    input.value = mode;
-    input.checked = selected.has(mode);
-    label.append(input, mode);
-    return label;
+function makeFilterMenu(key, name, explanation) {
+  const multiple = key !== 'band';
+  const picker = el('details', 'filter-picker');
+  picker.dataset.filter = key;
+  picker.setAttribute('name', 'spot-filters');
+  const summary = el('summary');
+  const value = el('span', 'filter-value', 'All');
+  summary.append(el('span', 'filter-name', name), value);
+  const panel = el('div', 'filter-options');
+  const list = el('div', 'filter-list');
+  const help = el('p', 'filter-help', explanation);
+  help.id = key + '-filter-help';
+  list.setAttribute('role', multiple ? 'group' : 'radiogroup');
+  list.setAttribute('aria-label', name);
+  list.setAttribute('aria-describedby', help.id);
+
+  let all;
+  let none;
+  if (multiple) {
+    const actions = el('div', 'filter-actions');
+    all = el('button', 'text-button', 'Use all');
+    none = el('button', 'text-button', 'Use none');
+    for (const [button, include] of [[all, true], [none, false]]) {
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        resetChecklist(key, include);
+        render();
+        summary.focus();
+      });
+    }
+    actions.append(all, none);
+    panel.append(actions);
+  }
+  list.addEventListener('change', ({ target }) => {
+    if (multiple) {
+      const { includeByDefault, exceptions } = state.checklists[key];
+      if (target.checked === includeByDefault) exceptions.delete(target.value);
+      else exceptions.add(target.value);
+      saveChecklist(key);
+    } else {
+      state.band = target.value;
+      picker.open = false;
+      summary.focus();
+    }
+    render();
   });
-  list.replaceChildren(...options);
-  if (focusedValue) options.find((option) => option.firstChild.value === focusedValue)?.firstChild.focus();
+  panel.append(list, help);
+  picker.append(summary, panel);
+  $('spot-filters').append(picker);
+  return { key, picker, summary, list, value, all, none, inputs: [], signature: '' };
+}
+
+const filterMenus = {
+  activator: makeFilterMenu('activator', 'Activator modes', 'Choose which operating modes appear in the spot list.'),
+  band: makeFilterMenu('band', 'Band', 'Choose one band or show spots on all bands.'),
+  path: makeFilterMenu('path', 'Path modes', 'Choose the report modes used in ranking scores and Path.'),
+  sources: makeFilterMenu('sources', 'Ranking sources', 'Choose the feeds used in ranking scores and Path.'),
+};
+
+function renderFilterChoices(menu, choices, includes) {
+  const signature = JSON.stringify(choices);
+  if (signature !== menu.signature) {
+    const focused = menu.list.contains(document.activeElement) ? document.activeElement.value : undefined;
+    menu.signature = signature;
+    menu.inputs = choices.map(([value, name]) => {
+      const input = el('input');
+      input.type = menu.key === 'band' ? 'radio' : 'checkbox';
+      input.name = menu.key + '-filter';
+      input.value = value;
+      const label = el('label');
+      label.append(input, name);
+      return { input, label };
+    });
+    menu.list.replaceChildren(...menu.inputs.map(({ label }) => label));
+    if (focused !== undefined) menu.inputs.find(({ input }) => input.value === focused)?.input.focus();
+  }
+  for (const { input } of menu.inputs) input.checked = includes(input.value);
+}
+
+function renderChecklist(key, choices) {
+  const menu = filterMenus[key];
+  const checklist = state.checklists[key];
+  renderFilterChoices(menu, choices, (value) => checklistIncludes(checklist, value));
+  const count = menu.inputs.filter(({ input }) => input.checked).length;
+  const all = isChecklistDefault(checklist, true);
+  menu.value.textContent = all ? 'All' : count ? count + ' selected' : 'None';
+  menu.picker.dataset.filtered = String(!all);
+  menu.all.disabled = all;
+  menu.none.disabled = isChecklistDefault(checklist, false);
 }
 
 function renderFilters(spots, availablePathModes) {
-  const modes = [...new Set([...usualModes, ...spots.map((spot) => spot.mode), ...state.modes])];
-  renderModeChoices($('mode-list'), modes, state.modes);
-  setText('mode-summary', !state.modes.size ? 'All modes' : state.modes.size === 1 ? [...state.modes][0] : state.modes.size + ' modes');
-
-  const pathOptions = [...availablePathModes];
-  const included = new Set(pathOptions.filter(includesPathMode));
-  const allPathModes = allPathModesSelected();
-  renderModeChoices($('path-mode-list'), pathOptions, included);
-  setText('path-mode-summary', allPathModes ? 'Path modes' : 'Path modes (' + included.size + ')');
-  $('include-all-path-modes').disabled = allPathModes;
-  $('exclude-all-path-modes').disabled = !state.pathModeFilter.includeByDefault && state.pathModeFilter.exceptions.size === 0;
+  const modes = [...new Set([...usualModes, ...spots.map((spot) => spot.mode), ...state.checklists.activator.exceptions])];
+  renderChecklist('activator', modes.map((mode) => [mode, mode]));
+  renderChecklist('path', [...availablePathModes].map((mode) => [mode, mode]));
+  renderChecklist('sources', Object.entries(rankingSourceLabels));
 
   const knownBands = new Set([...usualBands, ...spots.map((spot) => spot.band), state.band]);
   const bands = BANDS.map(([band]) => band).filter((band) => knownBands.has(band));
   if (knownBands.has('Other')) bands.push('Other');
-  const nextBandSignature = bands.join(',');
-  if (nextBandSignature !== bandSignature) {
-    bandSignature = nextBandSignature;
-    $('band-filter').replaceChildren(new Option('All bands', ''), ...bands.map((band) => new Option(band, band)));
-  }
-  $('band-filter').value = state.band;
-}
-
-const sourceInputs = Object.entries(rankingSourceLabels).map(([source, name]) => {
-  const label = el('label');
-  const checkbox = el('input');
-  checkbox.type = 'checkbox';
-  checkbox.value = source;
-  label.append(checkbox, name);
-  $('source-list').append(label);
-  return checkbox;
-});
-
-function updateSourceFilter() {
-  for (const checkbox of sourceInputs) checkbox.checked = !state.excludedSources.has(checkbox.value);
-  const excluded = state.excludedSources.size;
-  const count = sourceInputs.length;
-  setText('source-summary', excluded ? 'Ranking sources (' + (count - excluded) + '/' + count + ')' : 'Ranking sources');
-  $('include-all-sources').disabled = !excluded;
+  const { band } = filterMenus;
+  renderFilterChoices(band, [['', 'All bands'], ...bands.map((option) => [option, option])], (option) => option === state.band);
+  band.value.textContent = state.band || 'All';
+  band.picker.dataset.filtered = String(Boolean(state.band));
+  $('reset-filters').hidden = !state.band && Object.values(state.checklists).every((checklist) => isChecklistDefault(checklist, true));
 }
 
 function parkLink(ref, label, className) {
@@ -471,6 +519,20 @@ function renderConditions(activity, currentStation, conditions) {
   setText('band-note', note);
 }
 
+function renderPathNotice(ranked, currentStation, activity, filtersActive, reportsEnabled) {
+  let message = '';
+  if (ranked.length && !ranked.some((spot) => spot.evidence)) {
+    if (!currentStation) message = 'Set your station grid to see path reports.';
+    else if (!reportsEnabled) message = 'Path reports are off in your filters.';
+    else if (!activity.size) message = 'Waiting for recent reports near your grid.';
+    else if (filtersActive) message = 'No recent path reports match these spots and filters.';
+    else message = 'No recent path reports match these spots.';
+  }
+  setText('path-notice-text', message);
+  $('path-notice').hidden = !message;
+  $('reset-evidence').hidden = !currentStation || !filtersActive || !message;
+}
+
 function render() {
   const time = now();
   const currentStation = station();
@@ -484,13 +546,16 @@ function render() {
       ...polledReportSources.flatMap((name) => parsePathReports(name, state.demo.data.pathReports?.[name], time))]
     : [...state.reports.values(), ...state.externalReports.values()];
   const activity = localActivity(reception, currentStation, time);
-  const { excludedSources, pathModeFilter } = state;
-  const rankingActivity = excludedSources.size || !allPathModesSelected() ? new Map([...activity].map(([band, reports]) => [
-    band, reports.filter(({ report }) => !excludedSources.has(report.source) && includesPathMode(report.mode)),
+  const { activator, path, sources } = state.checklists;
+  const reportSources = Object.keys(REPORT_SOURCES);
+  const includedReportSources = new Set(reportSources.filter((source) => checklistIncludes(sources, source)));
+  const evidenceFiltersActive = !isChecklistDefault(path, true) || includedReportSources.size !== reportSources.length;
+  const rankingActivity = evidenceFiltersActive ? new Map([...activity].map(([band, reports]) => [
+    band, reports.filter(({ report }) => includedReportSources.has(report.source) && checklistIncludes(path, report.mode)),
   ])) : activity;
   const conditions = readConditions(state.demo?.data.conditions ?? state.noaa, time);
-  const rankingConditions = excludedSources.has('noaa') ? null : conditions;
-  const availablePathModes = new Set([...usualPathModes, ...pathModeFilter.exceptions]);
+  const rankingConditions = checklistIncludes(sources, 'noaa') ? conditions : null;
+  const availablePathModes = new Set([...usualPathModes, ...path.exceptions]);
   const counts = { psk: 0, rbn: 0, cluster: 0, wsprnet: 0 };
   for (const reports of activity.values()) {
     for (const { report } of reports) {
@@ -499,10 +564,11 @@ function render() {
     }
   }
   const spots = activeSpots(state.demo?.data.rows ?? state.spots?.data, time);
-  const filtered = spots.filter((spot) => (!state.modes.size || state.modes.has(spot.mode)) && (!state.band || state.band === spot.band));
+  const filtered = spots.filter((spot) => checklistIncludes(activator, spot.mode) && (!state.band || state.band === spot.band));
   const ranked = rankSpots(filtered, currentStation, rankingActivity, rankingConditions, time);
   renderFilters(spots, availablePathModes);
   renderSpots(spots, ranked, currentStation, time);
+  renderPathNotice(ranked, currentStation, activity, evidenceFiltersActive, includedReportSources.size > 0 && !isChecklistDefault(path, false));
   renderConditions(activity, currentStation, conditions);
   if (state.demo) {
     status('pota', 'Sample', 'attention');
@@ -563,46 +629,17 @@ $('locate').addEventListener('click', () => {
   }, { timeout: 12_000, maximumAge: 300_000 });
 });
 
-$('mode-list').addEventListener('change', (event) => {
-  const { value, checked } = event.target;
-  if (checked) state.modes.add(value);
-  else state.modes.delete(value);
-  save('modes', [...state.modes]);
+$('reset-filters').addEventListener('click', () => {
+  for (const key of Object.keys(state.checklists)) resetChecklist(key);
+  state.band = '';
   render();
+  filterMenus.activator.summary.focus();
 });
-$('clear-modes').addEventListener('click', () => {
-  state.modes.clear();
-  save('modes', []);
+$('reset-evidence').addEventListener('click', () => {
+  resetChecklist('path');
+  resetChecklist('sources');
   render();
-});
-$('path-mode-list').addEventListener('change', (event) => {
-  const { value, checked } = event.target;
-  const { includeByDefault, exceptions } = state.pathModeFilter;
-  if (checked === includeByDefault) exceptions.delete(value);
-  else exceptions.add(value);
-  savePathModeFilter();
-});
-for (const [buttonId, includeByDefault] of [['include-all-path-modes', true], ['exclude-all-path-modes', false]]) {
-  $(buttonId).addEventListener('click', () => {
-    state.pathModeFilter = { includeByDefault, exceptions: new Set() };
-    savePathModeFilter();
-    $('path-mode-summary').focus();
-  });
-}
-$('source-list').addEventListener('change', (event) => {
-  const { value, checked } = event.target;
-  if (checked) state.excludedSources.delete(value);
-  else state.excludedSources.add(value);
-  save('excludedRankingSources', [...state.excludedSources]);
-  updateSourceFilter();
-  render();
-});
-$('include-all-sources').addEventListener('click', () => {
-  state.excludedSources.clear();
-  save('excludedRankingSources', []);
-  updateSourceFilter();
-  $('source-summary').focus();
-  render();
+  filterMenus.path.summary.focus();
 });
 const filterPickers = document.querySelectorAll('.filter-picker');
 document.addEventListener('pointerdown', (event) => {
@@ -618,10 +655,6 @@ for (const picker of filterPickers) {
     }
   });
 }
-$('band-filter').addEventListener('change', (event) => {
-  state.band = event.target.value;
-  render();
-});
 $('band-list').addEventListener('click', (event) => {
   const band = event.target.closest('button')?.dataset.band;
   if (!band) return;
@@ -679,7 +712,6 @@ window.addEventListener('pageshow', (event) => {
 });
 
 showStation();
-updateSourceFilter();
 syncReports();
 render();
 refresh();
