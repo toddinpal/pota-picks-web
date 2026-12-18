@@ -5,6 +5,7 @@ import { makeFeedReader } from './feeds.js';
 
 const $ = (id) => document.getElementById(id);
 const usualModes = ['SSB', 'CW', 'FT8', 'FT4', 'FM', 'AM', 'RTTY', 'JS8', 'DATA'];
+const usualPathModes = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'WSPR', 'JS8', 'PSK31', 'PSK63', 'VARAC', 'FM', 'AM'];
 const usualBands = ['80m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '2m'];
 const frequencies = new Intl.NumberFormat('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 4, useGrouping: false });
 const distances = new Intl.NumberFormat('en-US');
@@ -39,6 +40,7 @@ function status(name, value, tone = '') {
 }
 
 const savedModes = load('modes');
+const savedPathModes = load('pathModes');
 const savedExcludedSources = load('excludedRankingSources');
 const refreshInput = $('refresh-minutes');
 refreshInput.value = load('refreshMinutes') ?? refreshInput.defaultValue;
@@ -48,6 +50,7 @@ let nextRefreshAt = 0;
 let refreshTimer;
 const state = {
   station: readGrid(load('grid')), modes: new Set(Array.isArray(savedModes) ? savedModes : []), band: '',
+  pathModes: new Set(Array.isArray(savedPathModes) ? savedPathModes.filter((mode) => typeof mode === 'string' && mode) : []),
   excludedSources: new Set(Array.isArray(savedExcludedSources)
     ? savedExcludedSources.filter((source) => typeof source === 'string' && Object.hasOwn(rankingSourceLabels, source)) : []),
   demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
@@ -58,7 +61,7 @@ let subscribedGrid;
 let refreshPending;
 const readFeed = makeFeedReader();
 let locationRequest = 0;
-let modeSignature = '';
+const modeSignatures = new WeakMap();
 let bandSignature = '';
 let tableSignature = '';
 let activitySignature = '';
@@ -190,27 +193,33 @@ async function refresh() {
   return refreshPending;
 }
 
-function renderFilters(spots) {
+function renderModeChoices(list, modes, selected) {
+  const signature = JSON.stringify([modes, [...selected].sort()]);
+  if (modeSignatures.get(list) === signature) return;
+  modeSignatures.set(list, signature);
+  const focusedValue = list.contains(document.activeElement) ? document.activeElement.value : '';
+  const options = modes.map((mode) => {
+    const label = el('label');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.value = mode;
+    input.checked = selected.has(mode);
+    label.append(input, mode);
+    return label;
+  });
+  list.replaceChildren(...options);
+  if (focusedValue) options.find((option) => option.firstChild.value === focusedValue)?.firstChild.focus();
+}
+
+function renderFilters(spots, availablePathModes) {
   const modes = [...new Set([...usualModes, ...spots.map((spot) => spot.mode), ...state.modes])];
-  const checked = [...state.modes].sort();
-  const nextModeSignature = JSON.stringify([modes, checked]);
-  if (nextModeSignature !== modeSignature) {
-    const focusedValue = $('mode-list').contains(document.activeElement) ? document.activeElement.value : '';
-    modeSignature = nextModeSignature;
-    const options = modes.map((mode) => {
-      const label = el('label');
-      const input = el('input');
-      input.type = 'checkbox';
-      input.value = mode;
-      input.checked = state.modes.has(mode);
-      label.append(input, mode);
-      return label;
-    });
-    $('mode-list').replaceChildren(...options);
-    if (focusedValue) options.find((option) => option.firstChild.value === focusedValue)?.firstChild.focus();
-  }
-  const label = checked.length === 0 ? 'All modes' : checked.length === 1 ? checked[0] : checked.length + ' modes';
-  setText('mode-summary', label);
+  renderModeChoices($('mode-list'), modes, state.modes);
+  setText('mode-summary', !state.modes.size ? 'All modes' : state.modes.size === 1 ? [...state.modes][0] : state.modes.size + ' modes');
+
+  renderModeChoices($('path-mode-list'), [...availablePathModes], state.pathModes);
+  const pathCount = state.pathModes.size;
+  setText('path-mode-summary', pathCount ? 'Path modes (' + pathCount + ')' : 'Path modes');
+  $('clear-path-modes').disabled = !pathCount;
 
   const knownBands = new Set([...usualBands, ...spots.map((spot) => spot.band), state.band]);
   const bands = BANDS.map(([band]) => band).filter((band) => knownBands.has(band));
@@ -449,14 +458,24 @@ function render() {
       ...polledReportSources.flatMap((name) => parsePathReports(name, state.demo.data.pathReports?.[name], time))]
     : [...state.reports.values(), ...state.externalReports.values()];
   const activity = localActivity(reception, currentStation, time);
-  const rankingActivity = state.excludedSources.size ? new Map([...activity].map(([band, reports]) =>
-    [band, reports.filter(({ report }) => !state.excludedSources.has(report.source))])) : activity;
+  const { excludedSources, pathModes } = state;
+  const rankingActivity = excludedSources.size || pathModes.size ? new Map([...activity].map(([band, reports]) => [
+    band, reports.filter(({ report }) => !excludedSources.has(report.source) && (!pathModes.size || pathModes.has(report.mode))),
+  ])) : activity;
   const conditions = readConditions(state.demo?.data.conditions ?? state.noaa, time);
-  const rankingConditions = state.excludedSources.has('noaa') ? null : conditions;
+  const rankingConditions = excludedSources.has('noaa') ? null : conditions;
+  const availablePathModes = new Set([...usualPathModes, ...pathModes]);
+  const counts = { psk: 0, rbn: 0, cluster: 0, wsprnet: 0 };
+  for (const reports of activity.values()) {
+    for (const { report } of reports) {
+      availablePathModes.add(report.mode);
+      counts[report.source] += 1;
+    }
+  }
   const spots = activeSpots(state.demo?.data.rows ?? state.spots?.data, time);
   const filtered = spots.filter((spot) => (!state.modes.size || state.modes.has(spot.mode)) && (!state.band || state.band === spot.band));
   const ranked = rankSpots(filtered, currentStation, rankingActivity, rankingConditions, time);
-  renderFilters(spots);
+  renderFilters(spots, availablePathModes);
   renderSpots(spots, ranked, currentStation, time);
   renderConditions(activity, currentStation, conditions);
   if (state.demo) {
@@ -469,10 +488,6 @@ function render() {
   if (!state.spots) status('pota', 'Loading');
   else if (!state.spots.data) status('pota', 'Unavailable', 'attention');
   else status('pota', (state.spots.stale ? 'Cached ' : 'Updated ') + clock.format(state.spots.fetchedAt), state.spots.stale ? 'attention' : 'good');
-  const counts = { psk: 0, rbn: 0, cluster: 0, wsprnet: 0 };
-  for (const reports of activity.values()) {
-    for (const { report } of reports) counts[report.source] += 1;
-  }
   if (!currentStation) status('psk', 'Set your grid');
   else if (state.reporterStatus === 'Connected') {
     status('psk', counts.psk ? counts.psk + (counts.psk === 1 ? ' local report' : ' local reports') : 'Listening', 'good');
@@ -522,18 +537,26 @@ $('locate').addEventListener('click', () => {
   }, { timeout: 12_000, maximumAge: 300_000 });
 });
 
-$('mode-list').addEventListener('change', (event) => {
-  const { value, checked } = event.target;
-  if (checked) state.modes.add(value);
-  else state.modes.delete(value);
-  save('modes', [...state.modes]);
-  render();
-});
-$('clear-modes').addEventListener('click', () => {
-  state.modes.clear();
-  save('modes', []);
-  render();
-});
+for (const [listId, resetId, setting] of [
+  ['mode-list', 'clear-modes', 'modes'],
+  ['path-mode-list', 'clear-path-modes', 'pathModes'],
+]) {
+  const selected = state[setting];
+  const reset = $(resetId);
+  $(listId).addEventListener('change', (event) => {
+    const { value, checked } = event.target;
+    if (checked) selected.add(value);
+    else selected.delete(value);
+    save(setting, [...selected]);
+    render();
+  });
+  reset.addEventListener('click', () => {
+    selected.clear();
+    save(setting, []);
+    render();
+    if (reset.disabled) reset.closest('details').querySelector('summary').focus();
+  });
+}
 $('source-list').addEventListener('change', (event) => {
   const { value, checked } = event.target;
   if (checked) state.excludedSources.delete(value);

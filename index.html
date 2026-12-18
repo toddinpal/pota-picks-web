@@ -69,11 +69,19 @@
             <details class="filter-picker" id="mode-picker" name="spot-filters">
               <summary id="mode-summary">All modes</summary>
               <div class="filter-options">
-                <div class="filter-heading"><strong>Operating modes</strong><button class="text-button" id="clear-modes" type="button">Clear</button></div>
+                <div class="filter-heading"><strong>Activator modes</strong><button class="text-button" id="clear-modes" type="button">Clear</button></div>
                 <div class="filter-list" id="mode-list"></div>
               </div>
             </details>
             <select id="band-filter" aria-label="Filter by band"><option value="">All bands</option></select>
+            <details class="filter-picker" id="path-mode-picker" name="spot-filters">
+              <summary id="path-mode-summary">Path modes</summary>
+              <div class="filter-options">
+                <div class="filter-heading"><strong>Path report modes</strong><button class="text-button" id="clear-path-modes" type="button">Use all</button></div>
+                <div class="filter-list" id="path-mode-list" role="group" aria-label="Report modes used in rankings" aria-describedby="path-mode-help"></div>
+                <p class="filter-help" id="path-mode-help">Choose report modes for scores and Path. Leave all unchecked to use every mode.</p>
+              </div>
+            </details>
             <details class="filter-picker" id="source-picker" name="spot-filters">
               <summary id="source-summary">Ranking sources</summary>
               <div class="filter-options">
