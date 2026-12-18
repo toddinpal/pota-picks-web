@@ -81,11 +81,11 @@ h1 em { color: var(--green); font-weight: inherit; }
 .panel-heading { padding: 19px 19px 17px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .panel h2 { font-family: Georgia, 'Times New Roman', serif; font-weight: 500; font-size: 29px; letter-spacing: -.044em; line-height: 1.04; }
 .panel-heading p { margin-top: 6px; font-size: 13px; color: var(--muted); }
-.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 0 19px 14px; }
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; padding: 0 19px 14px; }
 .filter-picker { position: relative; min-width: 0; }
 .filter-picker > summary {
-  display: grid; grid-template-columns: minmax(0, 1fr) 8px; align-items: center; gap: 2px 8px;
-  min-height: 46px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 8px; grid-template-rows: auto 1fr; align-items: start; gap: 2px 8px;
+  height: 100%; min-height: 46px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px;
   color: var(--ink); background: #fafaf5; list-style: none;
 }
 .filter-picker[open] > summary, .filter-picker > summary:hover { border-color: #9bb09b; }
@@ -93,7 +93,7 @@ h1 em { color: var(--green); font-weight: inherit; }
 .filter-value { grid-column: 1; color: var(--ink); font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 .filter-picker[data-filtered="true"] .filter-value { color: var(--green); }
 summary::-webkit-details-marker { display: none; }
-.filter-picker > summary::after { content: ''; grid-column: 2; grid-row: 1 / span 2; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg) translateY(-2px); }
+.filter-picker > summary::after { content: ''; grid-column: 2; grid-row: 1 / span 2; align-self: center; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg) translateY(-2px); }
 .filter-picker[open] > summary::after { transform: rotate(225deg); }
 .filter-options { position: absolute; z-index: 2; left: 0; top: calc(100% + 6px); width: min(238px, calc(100vw - 65px)); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 7px 22px #172d2430; padding: 8px; font-size: 13px; }
 .filter-picker:nth-child(n+3) .filter-options { left: auto; right: 0; }
