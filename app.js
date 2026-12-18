@@ -289,9 +289,14 @@ function renderChecklist(key, choices) {
     if (focused !== undefined) menu.inputs.find(({ input }) => input.value === focused)?.input.focus();
   }
   for (const { input } of menu.inputs) input.checked = checklistIncludes(checklist, input.value);
-  const count = menu.inputs.filter(({ input }) => input.checked).length;
+  const selected = menu.inputs.filter(({ input }) => input.checked);
   const all = isChecklistDefault(checklist, true);
-  menu.value.textContent = all ? 'All' : count ? count + ' selected' : 'None';
+  let summary = 'None';
+  if (all) summary = 'All';
+  else if (selected.length) {
+    summary = key === 'band' ? selected.map(({ label }) => label.textContent).join(', ') : selected.length + ' selected';
+  }
+  if (menu.value.textContent !== summary) menu.value.textContent = summary;
   menu.picker.dataset.filtered = String(!all);
   menu.all.disabled = all;
   menu.none.disabled = isChecklistDefault(checklist, false);

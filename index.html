@@ -6,15 +6,15 @@
   <meta name="theme-color" content="#172d24">
   <meta name="description" content="Find the activators you're most likely to work. Rank live Parks on the Air spots from your grid using reception reports and band conditions.">
   <title>POTA Picks</title>
-  <link rel="stylesheet" href="./styles.css?v=1.2.0">
-  <script type="module" src="./app.js?v=1.2.0"></script>
+  <link rel="stylesheet" href="./styles.css?v=1.2.1">
+  <script type="module" src="./app.js?v=1.2.1"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell topbar-content">
       <div class="brand">
         <a class="wordmark" href="./" aria-label="POTA Picks home"><span class="brand-mark" aria-hidden="true"><i></i></span>POTA <strong>Picks</strong></a>
-        <span class="app-version" id="app-version">v1.2.0</span>
+        <span class="app-version" id="app-version">v1.2.1</span>
       </div>
       <div class="top-actions">
         <span class="environment" id="environment"><i aria-hidden="true"></i><span>Live feeds</span></span>
@@ -54,7 +54,7 @@
       <div class="feed-controls">
         <form class="refresh-settings" id="refresh-settings">
           <label for="refresh-minutes">Auto-refresh (min)</label>
-          <input id="refresh-minutes" type="number" min="1" max="1440" step="1" value="1" required>
+          <input id="refresh-minutes" type="number" min="1" max="1440" step="1" value="5" required>
           <button class="text-button" id="apply-refresh" type="submit" disabled>Apply</button>
         </form>
         <div class="refresh-actions">

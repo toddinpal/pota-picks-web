@@ -91,6 +91,7 @@ h1 em { color: var(--green); font-weight: inherit; }
 .filter-picker[open] > summary, .filter-picker > summary:hover { border-color: #9bb09b; }
 .filter-name { grid-column: 1; color: var(--muted); font-size: 11px; font-weight: 600; }
 .filter-value { grid-column: 1; color: var(--ink); font-size: 13px; font-weight: 700; }
+.filter-picker[data-filter="band"] .filter-value { overflow-wrap: anywhere; }
 .filter-picker[data-filtered="true"] .filter-value { color: var(--green); }
 summary::-webkit-details-marker { display: none; }
 .filter-picker > summary::after { content: ''; grid-column: 2; grid-row: 1 / span 2; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg) translateY(-2px); }
