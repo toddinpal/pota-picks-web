@@ -107,6 +107,7 @@ tr:not(:first-child):hover td { background: #fafbf4; }
 .row-sub { margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 1.35; }
 .path-report { overflow-wrap: anywhere; }
 .path-report-age { white-space: nowrap; }
+.path-report-location { display: block; margin-top: 1px; }
 .path-reports summary { width: fit-content; color: var(--green); font-weight: 650; }
 .path-reports ul { margin: 3px 0 0; padding-left: 16px; }
 .path-reports li + li { margin-top: 2px; }

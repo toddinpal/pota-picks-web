@@ -1,4 +1,4 @@
-import { activeSpots, BANDS, localActivity, makeGrid, parseReception, rankSpots, readConditions, readGrid, REPORT_WINDOW } from './radio.js';
+import { activeSpots, BANDS, distance, localActivity, makeGrid, parseReception, rankSpots, readConditions, readGrid, REPORT_WINDOW } from './radio.js';
 import { watchReports } from './reporter.js';
 import { demoData, demoGrid } from './demo.js';
 import { makeFeedReader } from './feeds.js';
@@ -200,7 +200,7 @@ function receptionAge(timestamp, time) {
   return minutes < 1 ? '<1 min ago' : minutes + ' min ago';
 }
 
-function reportLine(report, direct, time, listItem = false) {
+function reportLine(report, direct, currentStation, time, listItem = false) {
   const signal = Number.isFinite(report.snr)
     ? (report.snr > 0 ? '+' : '') + report.snr + ' dB SNR'
     : 'SNR unavailable';
@@ -210,13 +210,17 @@ function reportLine(report, direct, time, listItem = false) {
   const timestamp = new Date(report.time);
   age.dateTime = timestamp.toISOString();
   age.title = timestamp.toUTCString();
-  line.append(stations + ' · ' + signal + ' · ', age);
+  const km = distance(currentStation, report.to);
+  const range = km < 1 ? '<1 km' : '≈' + distances.format(Math.round(km)) + ' km';
+  const location = el('span', 'path-report-location', 'RX grid ' + report.to.grid + ' · ' + range + ' from you');
+  location.title = 'Approximate distance between your grid center and the receiving station’s grid center';
+  line.append(stations + ' · ' + signal + ' · ', age, location);
   return line;
 }
 
-function spotRow(spot, index, hasStation, time) {
+function spotRow(spot, index, currentStation, time) {
   const row = el('tr');
-  const rank = el('td', 'rank', hasStation && spot.score !== null ? String(index + 1).padStart(2, '0') : '—');
+  const rank = el('td', 'rank', currentStation && spot.score !== null ? String(index + 1).padStart(2, '0') : '—');
   const park = el('td');
   const sub = el('span', 'row-sub');
   sub.append(parkLink(spot.ref, spot.name, 'park-link'));
@@ -244,11 +248,11 @@ function spotRow(spot, index, hasStation, time) {
   if (spot.evidence?.reports.length) {
     const direct = spot.evidence.kind === 'direct';
     const [first, ...others] = spot.evidence.reports;
-    path.append(reportLine(first, direct, time));
+    path.append(reportLine(first, direct, currentStation, time));
     if (others.length) {
       const details = el('details', 'row-sub path-reports');
       const list = el('ul');
-      list.append(...others.map((report) => reportLine(report, direct, time, true)));
+      list.append(...others.map((report) => reportLine(report, direct, currentStation, time, true)));
       details.append(el('summary', '', 'More reports'), list);
       path.append(details);
     }
@@ -297,7 +301,7 @@ function renderSpots(spots, visible, currentStation, time) {
   const list = $('spot-list');
   const fingerprint = JSON.stringify([currentStation?.grid, visible.map((spot) =>
     [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments,
-      spot.evidence?.reports.map((report) => [report.mode, report.call, report.receiver, report.snr, report.time])])]);
+      spot.evidence?.reports.map((report) => [report.mode, report.call, report.receiver, report.snr, report.time, report.to.grid])])]);
   if (fingerprint === tableSignature) {
     for (const age of list.querySelectorAll('.path-report-age')) {
       const label = receptionAge(Date.parse(age.dateTime), time);
@@ -310,7 +314,7 @@ function renderSpots(spots, visible, currentStation, time) {
   const previousId = focused?.closest('tr')?.dataset.spot;
   const expanded = new Set([...list.querySelectorAll('.path-reports[open]')].map((details) => details.closest('tr').dataset.spot));
   const rows = visible.map((spot, i) => {
-    const row = spotRow(spot, i, Boolean(currentStation), time);
+    const row = spotRow(spot, i, currentStation, time);
     row.dataset.spot = spot.id;
     const reports = row.querySelector('.path-reports');
     if (reports && expanded.has(spot.id)) reports.open = true;
