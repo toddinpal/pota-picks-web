@@ -46,6 +46,7 @@
       <div><span class="status-dot" id="psk-dot" aria-hidden="true"></span><strong>PSK Reporter</strong><span id="psk-status">Set your grid</span></div>
       <div><span class="status-dot" id="rbn-dot" aria-hidden="true"></span><strong title="Reverse Beacon Network">RBN</strong><span id="rbn-status">Set your grid</span></div>
       <div><span class="status-dot" id="cluster-dot" aria-hidden="true"></span><strong>DX Cluster</strong><span id="cluster-status">Set your grid</span></div>
+      <div><span class="status-dot" id="wsprnet-dot" aria-hidden="true"></span><strong>WSPRnet</strong><span id="wsprnet-status">Set your grid</span></div>
       <div><span class="status-dot" id="noaa-dot" aria-hidden="true"></span><strong>NOAA</strong><span id="noaa-status">Loading</span></div>
       <div class="feed-controls">
         <form class="refresh-settings" id="refresh-settings">
@@ -85,7 +86,7 @@
         <div class="empty" id="empty-spots"><strong id="empty-title">Loading spots</strong><p id="empty-description">Fetching the latest activity from Parks on the Air.</p></div>
         <details class="how-ranking">
           <summary>How ranking works</summary>
-          <p>Scores are relative estimates on a 1–99 scale. Fresher spots, plausible paths, and local reception raise the rank. Same-mode reports from the activator carry the most weight. RBN adds skimmer reports from nearby receivers. DX Cluster adds operator-posted SSB spots with approximate callbook locations and less weight. Reports from the park’s region on another mode provide weaker evidence.</p>
+          <p>Scores are relative estimates on a 1–99 scale. Fresher spots, plausible paths, and local reception raise the rank. Same-mode reports from the activator carry the most weight. RBN adds nearby skimmer reports, and DX Cluster adds operator-posted SSB spots. WSPRnet beacon reports help show band openings and carry slightly less weight than comparable FT8 reports used for another mode.</p>
         </details>
       </section>
 
@@ -110,6 +111,7 @@
       <a href="https://www.reversebeacon.net/" target="_blank" rel="noopener">Reverse Beacon Network</a>
       <a href="https://www.hamqth.com/developers" target="_blank" rel="noopener">RBN and DX Cluster data provided by HamQTH.com</a>
       <a href="https://www.hamqth.com/register" target="_blank" rel="noopener">Register or update your HamQTH profile</a>
+      <a href="https://wspr.live/" target="_blank" rel="noopener">WSPRnet data via WSPR Live</a>
       <a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA Space Weather</a>
     </footer>
   </main>

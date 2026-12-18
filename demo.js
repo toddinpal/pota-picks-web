@@ -39,6 +39,12 @@ export function demoData(now) {
   }
 
   const pathReports = {
+    wsprnet: {
+      data: [
+        { sq: 'demo-1', t: now / 1000 - 95, f: 10140200, sc: 'N9WSP', sl: 'EN51UX', rc: 'W0DEH', rl: 'DM79LW', rp: -19, pw: 23 },
+        { sq: 'demo-2', t: now / 1000 - 175, f: 21096610, sc: 'W6WSP', sl: 'CM98MX', rc: 'N0WQF', rl: 'DM79PL', rp: -13, pw: 20 },
+      ],
+    },
     rbn: {
       spots: [
         { dxcall: 'W6VKE', mode: 'CW', freq: 14058.1, age: 40, skimmers: [{ call: 'K0SKM', snr: 14 }] },

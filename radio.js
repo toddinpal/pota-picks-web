@@ -1,6 +1,6 @@
 export const REPORT_WINDOW = 20 * 60_000;
 export const SPOT_WINDOW = 30 * 60_000;
-export const REPORT_SOURCES = { psk: 'PSK Reporter', rbn: 'Reverse Beacon Network', cluster: 'DX Cluster' };
+export const REPORT_SOURCES = { psk: 'PSK Reporter', rbn: 'Reverse Beacon Network', cluster: 'DX Cluster', wsprnet: 'WSPRnet' };
 export const BANDS = [
   ['2190m', 135.7, 137.8], ['630m', 472, 479], ['160m', 1800, 2000], ['80m', 3500, 4000],
   ['60m', 5250, 5450], ['40m', 7000, 7300], ['30m', 10100, 10150], ['20m', 14000, 14350],
@@ -153,6 +153,15 @@ export function parseReception(raw) {
   };
 }
 
+export function parseWsprNetReports(data) {
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  return rows.flatMap((raw) => {
+    const report = parseReception({ ...raw, md: 'WSPR' });
+    if (!report || report.callKey === callKey(report.receiver)) return [];
+    return [{ ...report, id: 'wsprnet:' + report.id, source: 'wsprnet', powerDbm: number(raw.pw) }];
+  });
+}
+
 export function parseHamQthReports(source, data, fetchedAt) {
   const rows = Array.isArray(data?.spots) ? data.spots : [];
   const locationRows = Array.isArray(data?.locations) ? data.locations : [];
@@ -216,7 +225,7 @@ export function localActivity(reports, station, now) {
   for (const report of reports) {
     if (now - report.time > REPORT_WINDOW || report.time > now + 60_000) continue;
     const inGrid = report.to.grid.startsWith(grid);
-    const radius = report.source === 'psk' ? 0 : report.khz >= 50_000 ? 100 : 500;
+    const radius = report.source === 'psk' || report.source === 'wsprnet' ? 0 : report.khz >= 50_000 ? 100 : 500;
     const receiverKm = inGrid || !radius ? 0 : distance(station, report.to);
     const inbound = inGrid || (radius > 0 && receiverKm <= radius);
     const fromGrid = report.from?.grid.startsWith(grid);
@@ -293,8 +302,10 @@ function heardEvidence(spot, activity, now) {
   for (const { report, inbound, inGrid, nearbyWeight, remote } of activity ?? []) {
     const separation = remote ? distance(spot.point, remote) : Infinity;
     const fresh = 1 - 0.55 * clamp((now - report.time) / REPORT_WINDOW, 0, 1);
-    const sourceWeight = (report.source === 'cluster' ? 0.52 : 1) * nearbyWeight;
-    const fromActivator = inbound && report.callKey === sameCall && report.mode === spot.mode
+    const beacon = report.mode === 'WSPR';
+    const sameMode = !beacon && report.mode === spot.mode;
+    const sourceWeight = (report.source === 'cluster' ? 0.52 : beacon ? 0.9 : 1) * nearbyWeight;
+    const fromActivator = inbound && report.callKey === sameCall && sameMode
       && Math.abs(report.khz - spot.khz) <= (spot.mode === 'CW' ? 1.5 : 3.5) && (!remote || separation <= 170)
       && report.time >= spot.time - 8 * 60_000;
     if (fromActivator) {
@@ -305,14 +316,14 @@ function heardEvidence(spot, activity, now) {
       const previous = receivers.get(report.receiver);
       if (!previous || compareDirect(candidate, previous) < 0) receivers.set(report.receiver, candidate);
     } else if (separation <= radius) {
-      const modeWeight = report.mode === spot.mode ? 1 : 0.55;
+      const modeWeight = sameMode ? 1 : 0.55;
       const weight = (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78) * sourceWeight;
       corridor = Math.max(corridor, weight);
       const key = [report.call, report.receiver, report.mode, report.source].join(':');
       const candidate = { report, weight };
       const previous = regionalReports.get(key);
       if (!previous || comparePaths(candidate, previous) < 0) regionalReports.set(key, candidate);
-      if (report.mode === spot.mode) paths.add(inbound ? report.call : report.receiver);
+      if (sameMode) paths.add(inbound ? report.call : report.receiver);
     }
   }
   const regionalWeight = corridor + Math.min(paths.size, 4);

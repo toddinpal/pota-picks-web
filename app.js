@@ -1,4 +1,4 @@
-import { activeSpots, BANDS, distance, localActivity, makeGrid, parseHamQthReports, parseReception, rankSpots, readConditions, readGrid, REPORT_SOURCES, REPORT_WINDOW } from './radio.js';
+import { activeSpots, BANDS, distance, localActivity, makeGrid, parseHamQthReports, parseReception, parseWsprNetReports, rankSpots, readConditions, readGrid, REPORT_SOURCES, REPORT_WINDOW } from './radio.js';
 import { watchReports } from './reporter.js';
 import { demoData, demoGrid } from './demo.js';
 import { makeFeedReader } from './feeds.js';
@@ -10,7 +10,7 @@ const frequencies = new Intl.NumberFormat('en-US', { minimumFractionDigits: 3, m
 const distances = new Intl.NumberFormat('en-US');
 const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-const polledReportSources = ['rbn', 'cluster'];
+const polledReportSources = ['rbn', 'cluster', 'wsprnet'];
 
 function load(key) {
   try { return JSON.parse(localStorage.getItem('pota-picks:' + key) ?? localStorage.getItem('pota-spotter:' + key)); } catch { return null; }
@@ -107,14 +107,25 @@ function setStation(value) {
   refreshPathReports();
 }
 
+function parsePathReports(name, data, time) {
+  return name === 'wsprnet' ? parseWsprNetReports(data) : parseHamQthReports(name, data, time);
+}
+
+function pathFeed(name, grid) {
+  const feed = state.reportFeeds[name];
+  return name !== 'wsprnet' || feed?.grid === grid ? feed : undefined;
+}
+
 function refreshPathReports() {
   if (state.demo || !state.station) return;
+  const grid = state.station.grid.slice(0, 4);
   for (const name of polledReportSources) {
-    readFeed(name).then((feed) => {
-      const last = state.reportFeeds[name];
-      state.reportFeeds[name] = feed;
+    readFeed(name, grid).then((feed) => {
+      if (name === 'wsprnet' && state.station?.grid.slice(0, 4) !== grid) return;
+      const last = pathFeed(name, grid);
+      state.reportFeeds[name] = name === 'wsprnet' ? { ...feed, grid } : feed;
       if (feed.data && feed.fetchedAt !== last?.fetchedAt) {
-        for (const report of parseHamQthReports(name, feed.data, feed.fetchedAt)) {
+        for (const report of parsePathReports(name, feed.data, feed.fetchedAt)) {
           const previous = state.externalReports.get(report.id);
           if (!previous || report.time >= previous.time) state.externalReports.set(report.id, report);
         }
@@ -226,9 +237,10 @@ function reportLine(report, direct, currentStation, time, listItem = false) {
   const signal = Number.isFinite(report.snr)
     ? (report.snr > 0 ? '+' : '') + report.snr + ' dB SNR'
     : clusterSpot ? '' : 'SNR unavailable';
+  const mode = report.mode === 'WSPR' ? 'WSPR beacon' : report.mode;
   const stations = clusterSpot
     ? (direct ? 'Spotted by ' + report.receiver : report.mode + ' · ' + report.call + ' spotted by ' + report.receiver)
-    : (direct ? 'Heard by ' + report.receiver : report.mode + ' · ' + report.call + ' → ' + report.receiver);
+    : (direct ? 'Heard by ' + report.receiver : mode + ' · ' + report.call + ' → ' + report.receiver);
   const line = el(listItem ? 'li' : 'span', listItem ? 'path-report' : 'row-sub path-report');
   const age = el('time', 'path-report-age', receptionAge(report.time, time));
   const timestamp = new Date(report.time);
@@ -240,6 +252,7 @@ function reportLine(report, direct, currentStation, time, listItem = false) {
   location.title = clusterSpot ? 'Approximate distance to the spotter’s callbook grid center' : 'Approximate distance to the receiver’s grid center';
   line.append(el('span', 'report-source', REPORT_SOURCES[report.source]), ' ', stations);
   if (signal) line.append(' · ' + signal);
+  if (Number.isFinite(report.powerDbm)) line.append(' · TX ' + report.powerDbm + ' dBm');
   line.append(report.source === 'rbn' ? ' · latest detection ' : ' · ', age, location);
   if (report.comment) line.append(el('span', 'path-report-location', 'Spot note · ' + report.comment));
   return line;
@@ -330,7 +343,7 @@ function renderSpots(spots, visible, currentStation, time) {
   const list = $('spot-list');
   const fingerprint = JSON.stringify([currentStation?.grid, visible.map((spot) =>
     [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments,
-      spot.evidence?.reports.map((report) => [report.source, report.mode, report.call, report.receiver, report.snr, report.time, report.to.grid, report.comment])])]);
+      spot.evidence?.reports.map((report) => [report.source, report.mode, report.call, report.receiver, report.snr, report.time, report.to.grid, report.comment, report.powerDbm])])]);
   if (fingerprint === tableSignature) {
     for (const age of list.querySelectorAll('.path-report-age')) {
       const label = receptionAge(Date.parse(age.dateTime), time);
@@ -358,7 +371,8 @@ function renderSpots(spots, visible, currentStation, time) {
 }
 
 function renderConditions(activity, currentStation, conditions) {
-  setText('conditions-location', currentStation ? 'Reports near ' + currentStation.grid.slice(0, 4) : 'Set a grid to see local activity.');
+  const grid = currentStation?.grid.slice(0, 4);
+  setText('conditions-location', grid ? 'Reports near ' + grid : 'Set a grid to see local activity.');
   setText('solar-value', conditions.flux ? String(Math.round(conditions.flux.value)) : '—');
   setText('solar-caption', conditions.flux?.stale ? 'Cached F10.7 in sfu' : 'F10.7 in sfu');
   setText('kp-value', conditions.kp ? conditions.kp.value.toFixed(2) : '—');
@@ -369,7 +383,7 @@ function renderConditions(activity, currentStation, conditions) {
   const counts = bands.map((band) => activity.get(band)?.length ?? 0);
   const hasReports = counts.some(Boolean);
   const known = currentStation && (hasReports || state.demo || state.reporterStatus === 'Connected' ||
-    polledReportSources.some((name) => state.reportFeeds[name]?.data));
+    polledReportSources.some((name) => pathFeed(name, grid)?.data));
   const signature = JSON.stringify([bands, counts, Boolean(known), state.band]);
   if (signature !== activitySignature) {
     activitySignature = signature;
@@ -410,7 +424,7 @@ function render() {
   }
   const reception = state.demo
     ? [...state.demo.data.reports.map(parseReception).filter(Boolean),
-      ...polledReportSources.flatMap((name) => parseHamQthReports(name, state.demo.data.pathReports?.[name], time))]
+      ...polledReportSources.flatMap((name) => parsePathReports(name, state.demo.data.pathReports?.[name], time))]
     : [...state.reports.values(), ...state.externalReports.values()];
   const activity = localActivity(reception, currentStation, time);
   const conditions = readConditions(state.demo?.data.conditions ?? state.noaa, time);
@@ -430,7 +444,7 @@ function render() {
   if (!state.spots) status('pota', 'Loading');
   else if (!state.spots.data) status('pota', 'Unavailable', 'attention');
   else status('pota', (state.spots.stale ? 'Cached ' : 'Updated ') + clock.format(state.spots.fetchedAt), state.spots.stale ? 'attention' : 'good');
-  const counts = { psk: 0, rbn: 0, cluster: 0 };
+  const counts = { psk: 0, rbn: 0, cluster: 0, wsprnet: 0 };
   for (const reports of activity.values()) {
     for (const { report } of reports) counts[report.source] += 1;
   }
@@ -439,7 +453,7 @@ function render() {
     status('psk', counts.psk ? counts.psk + (counts.psk === 1 ? ' local report' : ' local reports') : 'Listening', 'good');
   } else status('psk', state.reporterStatus || 'Connecting', ['Connecting', ''].includes(state.reporterStatus) ? '' : 'attention');
   for (const name of polledReportSources) {
-    const feed = state.reportFeeds[name];
+    const feed = pathFeed(name, currentStation?.grid.slice(0, 4));
     if (!currentStation) status(name, 'Set your grid');
     else if (!feed) status(name, 'Loading');
     else if (feed.stale) status(name, counts[name] ? 'Cached' : 'Unavailable', 'attention');
