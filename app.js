@@ -13,7 +13,7 @@ const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-dig
 const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const polledReportSources = ['rbn', 'cluster', 'wsprnet'];
 const rankingSourceLabels = { ...REPORT_SOURCES, noaa: 'NOAA space weather' };
-const checklistKeys = { activator: 'activatorModeFilter', path: 'pathModeFilter', sources: 'rankingSourceFilter' };
+const checklistKeys = { activator: 'activatorModeFilter', band: 'bandFilter', path: 'pathModeFilter', sources: 'rankingSourceFilter' };
 
 function load(key) {
   try { return JSON.parse(localStorage.getItem('pota-picks:' + key) ?? localStorage.getItem('pota-spotter:' + key)); } catch { return null; }
@@ -26,7 +26,7 @@ function save(key, value) {
 function loadChecklist(key, legacyKey, legacyExclusions = false) {
   const saved = load(key);
   const valid = typeof saved?.includeByDefault === 'boolean' && Array.isArray(saved.exceptions);
-  const values = valid ? saved.exceptions : load(legacyKey);
+  const values = valid ? saved.exceptions : legacyKey ? load(legacyKey) : [];
   const exceptions = new Set(Array.isArray(values) ? values.filter((value) => typeof value === 'string' && value) : []);
   return { includeByDefault: valid ? saved.includeByDefault : legacyExclusions || !exceptions.size, exceptions };
 }
@@ -55,9 +55,10 @@ let refreshMinutes = refreshInput.valueAsNumber;
 let nextRefreshAt = 0;
 let refreshTimer;
 const state = {
-  station: readGrid(load('grid')), band: '',
+  station: readGrid(load('grid')),
   checklists: {
     activator: loadChecklist(checklistKeys.activator, 'modes'),
+    band: loadChecklist(checklistKeys.band),
     path: loadChecklist(checklistKeys.path, 'pathModes'),
     sources: loadChecklist(checklistKeys.sources, 'excludedRankingSources', true),
   },
@@ -90,6 +91,13 @@ function saveChecklist(key) {
 
 function resetChecklist(key, includeByDefault = true) {
   state.checklists[key] = { includeByDefault, exceptions: new Set() };
+  saveChecklist(key);
+}
+
+function setChecklistChoice(key, value, included) {
+  const { includeByDefault, exceptions } = state.checklists[key];
+  if (included === includeByDefault) exceptions.delete(value);
+  else exceptions.add(value);
   saveChecklist(key);
 }
 
@@ -218,7 +226,6 @@ async function refresh() {
 }
 
 function makeFilterMenu(key, name, explanation) {
-  const multiple = key !== 'band';
   const picker = el('details', 'filter-picker');
   picker.dataset.filter = key;
   picker.setAttribute('name', 'spot-filters');
@@ -229,62 +236,50 @@ function makeFilterMenu(key, name, explanation) {
   const list = el('div', 'filter-list');
   const help = el('p', 'filter-help', explanation);
   help.id = key + '-filter-help';
-  list.setAttribute('role', multiple ? 'group' : 'radiogroup');
+  list.setAttribute('role', 'group');
   list.setAttribute('aria-label', name);
   list.setAttribute('aria-describedby', help.id);
 
-  let all;
-  let none;
-  if (multiple) {
-    const actions = el('div', 'filter-actions');
-    all = el('button', 'text-button', 'Use all');
-    none = el('button', 'text-button', 'Use none');
-    for (const [button, include] of [[all, true], [none, false]]) {
-      button.type = 'button';
-      button.addEventListener('click', () => {
-        resetChecklist(key, include);
-        render();
-        summary.focus();
-      });
-    }
-    actions.append(all, none);
-    panel.append(actions);
-  }
-  list.addEventListener('change', ({ target }) => {
-    if (multiple) {
-      const { includeByDefault, exceptions } = state.checklists[key];
-      if (target.checked === includeByDefault) exceptions.delete(target.value);
-      else exceptions.add(target.value);
-      saveChecklist(key);
-    } else {
-      state.band = target.value;
-      picker.open = false;
+  const actions = el('div', 'filter-actions');
+  const all = el('button', 'text-button', 'Use all');
+  const none = el('button', 'text-button', 'Use none');
+  for (const [button, include] of [[all, true], [none, false]]) {
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      resetChecklist(key, include);
+      render();
       summary.focus();
-    }
+    });
+  }
+  actions.append(all, none);
+  list.addEventListener('change', ({ target }) => {
+    setChecklistChoice(key, target.value, target.checked);
     render();
   });
-  panel.append(list, help);
+  panel.append(actions, list, help);
   picker.append(summary, panel);
   $('spot-filters').append(picker);
-  return { key, picker, summary, list, value, all, none, inputs: [], signature: '' };
+  return { picker, summary, list, value, all, none, inputs: [], signature: '' };
 }
 
 const filterMenus = {
   activator: makeFilterMenu('activator', 'Activator modes', 'Choose which operating modes appear in the spot list.'),
-  band: makeFilterMenu('band', 'Band', 'Choose one band or show spots on all bands.'),
+  band: makeFilterMenu('band', 'Band', 'Choose which bands appear in the spot list.'),
   path: makeFilterMenu('path', 'Path modes', 'Choose the report modes used in ranking scores and Path.'),
   sources: makeFilterMenu('sources', 'Ranking sources', 'Choose the feeds used in ranking scores and Path.'),
 };
 
-function renderFilterChoices(menu, choices, includes) {
+function renderChecklist(key, choices) {
+  const menu = filterMenus[key];
+  const checklist = state.checklists[key];
   const signature = JSON.stringify(choices);
   if (signature !== menu.signature) {
     const focused = menu.list.contains(document.activeElement) ? document.activeElement.value : undefined;
     menu.signature = signature;
     menu.inputs = choices.map(([value, name]) => {
       const input = el('input');
-      input.type = menu.key === 'band' ? 'radio' : 'checkbox';
-      input.name = menu.key + '-filter';
+      input.type = 'checkbox';
+      input.name = key + '-filter';
       input.value = value;
       const label = el('label');
       label.append(input, name);
@@ -293,13 +288,7 @@ function renderFilterChoices(menu, choices, includes) {
     menu.list.replaceChildren(...menu.inputs.map(({ label }) => label));
     if (focused !== undefined) menu.inputs.find(({ input }) => input.value === focused)?.input.focus();
   }
-  for (const { input } of menu.inputs) input.checked = includes(input.value);
-}
-
-function renderChecklist(key, choices) {
-  const menu = filterMenus[key];
-  const checklist = state.checklists[key];
-  renderFilterChoices(menu, choices, (value) => checklistIncludes(checklist, value));
+  for (const { input } of menu.inputs) input.checked = checklistIncludes(checklist, input.value);
   const count = menu.inputs.filter(({ input }) => input.checked).length;
   const all = isChecklistDefault(checklist, true);
   menu.value.textContent = all ? 'All' : count ? count + ' selected' : 'None';
@@ -308,20 +297,17 @@ function renderChecklist(key, choices) {
   menu.none.disabled = isChecklistDefault(checklist, false);
 }
 
-function renderFilters(spots, availablePathModes) {
+function renderFilters(spots, availablePathModes, activity) {
   const modes = [...new Set([...usualModes, ...spots.map((spot) => spot.mode), ...state.checklists.activator.exceptions])];
   renderChecklist('activator', modes.map((mode) => [mode, mode]));
   renderChecklist('path', [...availablePathModes].map((mode) => [mode, mode]));
   renderChecklist('sources', Object.entries(rankingSourceLabels));
 
-  const knownBands = new Set([...usualBands, ...spots.map((spot) => spot.band), state.band]);
+  const knownBands = new Set([...usualBands, ...spots.map((spot) => spot.band), ...activity.keys(), ...state.checklists.band.exceptions]);
   const bands = BANDS.map(([band]) => band).filter((band) => knownBands.has(band));
   if (knownBands.has('Other')) bands.push('Other');
-  const { band } = filterMenus;
-  renderFilterChoices(band, [['', 'All bands'], ...bands.map((option) => [option, option])], (option) => option === state.band);
-  band.value.textContent = state.band || 'All';
-  band.picker.dataset.filtered = String(Boolean(state.band));
-  $('reset-filters').hidden = !state.band && Object.values(state.checklists).every((checklist) => isChecklistDefault(checklist, true));
+  renderChecklist('band', bands.map((band) => [band, band]));
+  $('reset-filters').hidden = Object.values(state.checklists).every((checklist) => isChecklistDefault(checklist, true));
 }
 
 function parkLink(ref, label, className) {
@@ -440,7 +426,7 @@ function renderSpots(spots, visible, currentStation, time) {
       description = 'Refresh to retry, or choose Try sample data to explore the ranking.';
     } else if (total) {
       title = 'No spots match these filters';
-      description = 'Select another band or clear your mode filters.';
+      description = 'Change the band or activator mode filters, or select Reset filters.';
     }
     setText('empty-title', title);
     setText('empty-description', description);
@@ -489,7 +475,10 @@ function renderConditions(activity, currentStation, conditions) {
   const hasReports = counts.some(Boolean);
   const known = currentStation && (hasReports || state.demo || state.reporterStatus === 'Connected' ||
     polledReportSources.some((name) => pathFeed(name, grid)?.data));
-  const signature = JSON.stringify([bands, counts, Boolean(known), state.band]);
+  const bandFilter = state.checklists.band;
+  const filteringBands = !isChecklistDefault(bandFilter, true);
+  const selected = bands.map((band) => filteringBands && checklistIncludes(bandFilter, band));
+  const signature = JSON.stringify([bands, counts, Boolean(known), selected]);
   if (signature !== activitySignature) {
     activitySignature = signature;
     const peak = Math.max(1, ...counts);
@@ -499,7 +488,7 @@ function renderConditions(activity, currentStation, conditions) {
       const row = el('button', 'band-row');
       row.type = 'button';
       row.dataset.band = band;
-      row.setAttribute('aria-pressed', String(state.band === band));
+      row.setAttribute('aria-pressed', String(selected[index]));
       row.setAttribute('aria-label', band + ', ' + (known ? count + ' reports' : 'waiting for reports'));
       const meter = el('meter');
       meter.max = peak;
@@ -514,7 +503,7 @@ function renderConditions(activity, currentStation, conditions) {
     if (focusedBand) rows.find((row) => row.dataset.band === focusedBand)?.focus();
   }
   let note = 'Recent reception reports and operator spots appear here.';
-  if (hasReports) note = 'Counts include all report sources and modes. Select a band to filter the spot list.';
+  if (hasReports) note = 'Counts include all report sources and modes. Select bands to filter the spot list.';
   else if (known) note = 'Waiting for reports in or near your grid.';
   setText('band-note', note);
 }
@@ -546,7 +535,7 @@ function render() {
       ...polledReportSources.flatMap((name) => parsePathReports(name, state.demo.data.pathReports?.[name], time))]
     : [...state.reports.values(), ...state.externalReports.values()];
   const activity = localActivity(reception, currentStation, time);
-  const { activator, path, sources } = state.checklists;
+  const { activator, band, path, sources } = state.checklists;
   const reportSources = Object.keys(REPORT_SOURCES);
   const includedReportSources = new Set(reportSources.filter((source) => checklistIncludes(sources, source)));
   const evidenceFiltersActive = !isChecklistDefault(path, true) || includedReportSources.size !== reportSources.length;
@@ -564,9 +553,9 @@ function render() {
     }
   }
   const spots = activeSpots(state.demo?.data.rows ?? state.spots?.data, time);
-  const filtered = spots.filter((spot) => checklistIncludes(activator, spot.mode) && (!state.band || state.band === spot.band));
+  const filtered = spots.filter((spot) => checklistIncludes(activator, spot.mode) && checklistIncludes(band, spot.band));
   const ranked = rankSpots(filtered, currentStation, rankingActivity, rankingConditions, time);
-  renderFilters(spots, availablePathModes);
+  renderFilters(spots, availablePathModes, activity);
   renderSpots(spots, ranked, currentStation, time);
   renderPathNotice(ranked, currentStation, activity, evidenceFiltersActive, includedReportSources.size > 0 && !isChecklistDefault(path, false));
   renderConditions(activity, currentStation, conditions);
@@ -631,7 +620,6 @@ $('locate').addEventListener('click', () => {
 
 $('reset-filters').addEventListener('click', () => {
   for (const key of Object.keys(state.checklists)) resetChecklist(key);
-  state.band = '';
   render();
   filterMenus.activator.summary.focus();
 });
@@ -658,7 +646,10 @@ for (const picker of filterPickers) {
 $('band-list').addEventListener('click', (event) => {
   const band = event.target.closest('button')?.dataset.band;
   if (!band) return;
-  state.band = state.band === band ? '' : band;
+  const checklist = state.checklists.band;
+  // The first activity button narrows the unfiltered list to that band.
+  if (isChecklistDefault(checklist, true)) checklist.includeByDefault = false;
+  setChecklistChoice('band', band, !checklistIncludes(checklist, band));
   render();
 });
 $('refresh').addEventListener('click', refresh);
