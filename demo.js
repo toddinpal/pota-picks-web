@@ -24,6 +24,12 @@ export function demoData(now) {
   add(14_075_370, 'FT8', 'K7FDE/P', 'CN85NG', 'N0WQF', 'DM79PL', -11, 1);
   add(28_075_520, 'FT8', 'W5FDE', 'EM13LI', 'W0DEH', 'DM79LW', -14, 4);
   add(14_058_100, 'CW', 'W6FDE', 'CM87XL', 'W0DEH', 'DM79LW', -2, 2);
+  add(14_081_500, 'FT4', 'N4VQD', 'EM65SU', 'W0DEH', 'DM79LW', -9, 3);
+  add(14_052_000, 'CW', 'N4FDE', 'EM65SU', 'N0WQF', 'DM79PL', 7, 4);
+  add(14_079_230, 'JS8', 'W4VKE', 'EM65SU', 'W0DEH', 'DM79LW', -14, 6);
+  add(7_079_400, 'JS8', 'N0VQD', 'DM79LR', 'W0DEH', 'DM79LW', -6, 3);
+  add(10_140_200, 'WSPR', 'W9FDE', 'EN51UX', 'N0WQF', 'DM79PL', -19, 5);
+  add(21_141_120, 'FT4', 'W6VQD', 'CM98MX', 'W0DEH', 'DM79LW', -12, 7);
   for (let i = 0; i < 23; i += 1) {
     const [frequency, bandMode, remote] = [
       [14_075_000, 'FT8', 'EM65SU'], [7_075_000, 'FT8', 'DM79LR'], [21_075_000, 'FT8', 'CM98MX'],

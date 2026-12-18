@@ -253,7 +253,9 @@ function spotRow(spot, index, currentStation, time) {
       const details = el('details', 'row-sub path-reports');
       const list = el('ul');
       list.append(...others.map((report) => reportLine(report, direct, currentStation, time, true)));
-      details.append(el('summary', '', 'More reports'), list);
+      const otherModes = direct ? [] : [...new Set(others.map((report) => report.mode))].filter((mode) => mode !== first.mode);
+      const label = otherModes.length ? 'More reports · ' + otherModes.join(', ') : 'More reports';
+      details.append(el('summary', '', label), list);
       path.append(details);
     }
   }

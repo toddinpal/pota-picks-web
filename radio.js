@@ -220,6 +220,19 @@ function compareSignalReports(a, b) {
   return aSnr === bSnr ? b.time - a.time : bSnr - aSnr;
 }
 
+function similarReportExamples(orderedPaths) {
+  const byMode = new Map();
+  for (const { report } of orderedPaths) {
+    if (!byMode.has(report.mode)) byMode.set(report.mode, report);
+  }
+  const examples = new Set(byMode.values());
+  for (const { report } of orderedPaths) {
+    if (examples.size >= 3) break;
+    examples.add(report);
+  }
+  return [...examples];
+}
+
 function heardEvidence(spot, activity, now) {
   const sameCall = callKey(spot.call);
   let direct = 0;
@@ -263,7 +276,7 @@ function heardEvidence(spot, activity, now) {
     kind: 'regional',
     label: 'Similar path on ' + spot.band,
     detail: paths.size ? 'Same-mode path evidence' : 'Other-mode path evidence',
-    reports: [...regionalReports.values()].sort(comparePaths).slice(0, 3).map(({ report }) => report),
+    reports: similarReportExamples([...regionalReports.values()].sort(comparePaths)),
   };
   return null;
 }
