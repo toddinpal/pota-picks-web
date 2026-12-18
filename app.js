@@ -11,6 +11,7 @@ const distances = new Intl.NumberFormat('en-US');
 const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const polledReportSources = ['rbn', 'cluster', 'wsprnet'];
+const rankingSourceLabels = { ...REPORT_SOURCES, noaa: 'NOAA space weather' };
 
 function load(key) {
   try { return JSON.parse(localStorage.getItem('pota-picks:' + key) ?? localStorage.getItem('pota-spotter:' + key)); } catch { return null; }
@@ -38,6 +39,7 @@ function status(name, value, tone = '') {
 }
 
 const savedModes = load('modes');
+const savedExcludedSources = load('excludedRankingSources');
 const refreshInput = $('refresh-minutes');
 refreshInput.value = load('refreshMinutes') ?? refreshInput.defaultValue;
 if (!refreshInput.validity.valid) refreshInput.value = refreshInput.defaultValue;
@@ -46,6 +48,8 @@ let nextRefreshAt = 0;
 let refreshTimer;
 const state = {
   station: readGrid(load('grid')), modes: new Set(Array.isArray(savedModes) ? savedModes : []), band: '',
+  excludedSources: new Set(Array.isArray(savedExcludedSources)
+    ? savedExcludedSources.filter((source) => typeof source === 'string' && Object.hasOwn(rankingSourceLabels, source)) : []),
   demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
   externalReports: new Map(), reportFeeds: {},
 };
@@ -217,6 +221,24 @@ function renderFilters(spots) {
     $('band-filter').replaceChildren(new Option('All bands', ''), ...bands.map((band) => new Option(band, band)));
   }
   $('band-filter').value = state.band;
+}
+
+const sourceInputs = Object.entries(rankingSourceLabels).map(([source, name]) => {
+  const label = el('label');
+  const checkbox = el('input');
+  checkbox.type = 'checkbox';
+  checkbox.value = source;
+  label.append(checkbox, name);
+  $('source-list').append(label);
+  return checkbox;
+});
+
+function updateSourceFilter() {
+  for (const checkbox of sourceInputs) checkbox.checked = !state.excludedSources.has(checkbox.value);
+  const excluded = state.excludedSources.size;
+  const count = sourceInputs.length;
+  setText('source-summary', excluded ? 'Ranking sources (' + (count - excluded) + '/' + count + ')' : 'Ranking sources');
+  $('include-all-sources').disabled = !excluded;
 }
 
 function parkLink(ref, label, className) {
@@ -427,10 +449,13 @@ function render() {
       ...polledReportSources.flatMap((name) => parsePathReports(name, state.demo.data.pathReports?.[name], time))]
     : [...state.reports.values(), ...state.externalReports.values()];
   const activity = localActivity(reception, currentStation, time);
+  const rankingActivity = state.excludedSources.size ? new Map([...activity].map(([band, reports]) =>
+    [band, reports.filter(({ report }) => !state.excludedSources.has(report.source))])) : activity;
   const conditions = readConditions(state.demo?.data.conditions ?? state.noaa, time);
+  const rankingConditions = state.excludedSources.has('noaa') ? null : conditions;
   const spots = activeSpots(state.demo?.data.rows ?? state.spots?.data, time);
   const filtered = spots.filter((spot) => (!state.modes.size || state.modes.has(spot.mode)) && (!state.band || state.band === spot.band));
-  const ranked = rankSpots(filtered, currentStation, activity, conditions, time);
+  const ranked = rankSpots(filtered, currentStation, rankingActivity, rankingConditions, time);
   renderFilters(spots);
   renderSpots(spots, ranked, currentStation, time);
   renderConditions(activity, currentStation, conditions);
@@ -509,15 +534,35 @@ $('clear-modes').addEventListener('click', () => {
   save('modes', []);
   render();
 });
-document.addEventListener('pointerdown', (event) => {
-  if (!$('mode-picker').contains(event.target)) $('mode-picker').open = false;
+$('source-list').addEventListener('change', (event) => {
+  const { value, checked } = event.target;
+  if (checked) state.excludedSources.delete(value);
+  else state.excludedSources.add(value);
+  save('excludedRankingSources', [...state.excludedSources]);
+  updateSourceFilter();
+  render();
 });
-$('mode-picker').addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && $('mode-picker').open) {
-    $('mode-picker').open = false;
-    $('mode-summary').focus();
+$('include-all-sources').addEventListener('click', () => {
+  state.excludedSources.clear();
+  save('excludedRankingSources', []);
+  updateSourceFilter();
+  $('source-summary').focus();
+  render();
+});
+const filterPickers = document.querySelectorAll('.filter-picker');
+document.addEventListener('pointerdown', (event) => {
+  for (const picker of filterPickers) {
+    if (!picker.contains(event.target)) picker.open = false;
   }
 });
+for (const picker of filterPickers) {
+  picker.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && picker.open) {
+      picker.open = false;
+      picker.querySelector('summary').focus();
+    }
+  });
+}
 $('band-filter').addEventListener('change', (event) => {
   state.band = event.target.value;
   render();
@@ -579,6 +624,7 @@ window.addEventListener('pageshow', (event) => {
 });
 
 showStation();
+updateSourceFilter();
 syncReports();
 render();
 refresh();

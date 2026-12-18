@@ -66,14 +66,22 @@
         <div class="panel-heading">
           <div><h2 id="spots-title">Ranked spots</h2><p id="spot-summary" role="status">Loading active spots…</p></div>
           <div class="filters">
-            <details class="mode-picker" id="mode-picker">
+            <details class="filter-picker" id="mode-picker" name="spot-filters">
               <summary id="mode-summary">All modes</summary>
-              <div class="mode-options">
-                <div class="mode-heading"><strong>Operating modes</strong><button class="text-button" id="clear-modes" type="button">Clear</button></div>
-                <div id="mode-list"></div>
+              <div class="filter-options">
+                <div class="filter-heading"><strong>Operating modes</strong><button class="text-button" id="clear-modes" type="button">Clear</button></div>
+                <div class="filter-list" id="mode-list"></div>
               </div>
             </details>
             <select id="band-filter" aria-label="Filter by band"><option value="">All bands</option></select>
+            <details class="filter-picker" id="source-picker" name="spot-filters">
+              <summary id="source-summary">Ranking sources</summary>
+              <div class="filter-options">
+                <div class="filter-heading"><strong>Ranking sources</strong><button class="text-button" id="include-all-sources" type="button">Use all</button></div>
+                <div class="filter-list" id="source-list" role="group" aria-label="Feeds used in rankings" aria-describedby="source-help"></div>
+                <p class="filter-help" id="source-help">Applies to ranking scores and Path reports.</p>
+              </div>
+            </details>
           </div>
         </div>
 
