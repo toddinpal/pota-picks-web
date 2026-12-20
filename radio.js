@@ -1,6 +1,7 @@
 export const REPORT_WINDOW = 20 * 60_000;
 export const SPOT_WINDOW = 30 * 60_000;
 export const REPORT_SOURCES = { psk: 'PSK Reporter', rbn: 'Reverse Beacon Network', cluster: 'DX Cluster', wsprnet: 'WSPRnet' };
+export const ANTENNA_RATINGS = { strong: 6, usable: 0, marginal: -8 };
 export const BANDS = [
   ['2190m', 135.7, 137.8], ['630m', 472, 479], ['160m', 1800, 2000], ['80m', 3500, 4000],
   ['60m', 5250, 5450], ['40m', 7000, 7300], ['30m', 10100, 10150], ['20m', 14000, 14350],
@@ -14,6 +15,11 @@ const degrees = (rad) => rad * 180 / Math.PI;
 const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const gridBases = [18, 10, 24, 10, 24];
 const gridFormat = /^[A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2}(?:[A-X]{2})?)?)?$/;
+
+export function stationCallsign(value) {
+  const call = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return call.length <= 24 && /^(?=.*[A-Z])(?=.*\d)[A-Z0-9]+(?:[/-][A-Z0-9]+)*$/.test(call) ? call : '';
+}
 
 export function readGrid(value) {
   const grid = String(value ?? '').trim().toUpperCase();
@@ -288,7 +294,7 @@ function reportExamples(orderedPaths, groupKey) {
   return [...examples];
 }
 
-function heardEvidence(spot, activity, now) {
+function heardEvidence(spot, activity, now, ownCall) {
   const sameCall = callKey(spot.call);
   let direct = 0;
   let corridor = 0;
@@ -296,7 +302,7 @@ function heardEvidence(spot, activity, now) {
   const paths = new Set();
   const regionalReports = new Map();
   const comparePaths = (a, b) => b.weight - a.weight || compareSignalReports(a.report, b.report);
-  const compareDirect = (a, b) => Number(a.report.source === 'cluster') - Number(b.report.source === 'cluster')
+  const compareDirect = (a, b) => Number(b.own) - Number(a.own) || Number(a.report.source === 'cluster') - Number(b.report.source === 'cluster')
     || Number(b.inGrid) - Number(a.inGrid) || compareSignalReports(a.report, b.report);
   const radius = spot.khz >= 50_000 ? 90 : 600;
   for (const { report, inbound, inGrid, nearbyWeight, remote } of activity ?? []) {
@@ -305,19 +311,20 @@ function heardEvidence(spot, activity, now) {
     const beacon = report.mode === 'WSPR';
     const sameMode = !beacon && report.mode === spot.mode;
     const sourceWeight = (report.source === 'cluster' ? 0.52 : beacon ? 0.9 : 1) * nearbyWeight;
+    const own = Boolean(ownCall && inbound && inGrid && report.receiver === ownCall && report.source !== 'cluster');
     const fromActivator = inbound && report.callKey === sameCall && sameMode
       && Math.abs(report.khz - spot.khz) <= (spot.mode === 'CW' ? 1.5 : 3.5) && (!remote || separation <= 170)
       && report.time >= spot.time - 8 * 60_000;
     if (fromActivator) {
       const snrBonus = Number.isFinite(report.snr) ? clamp((report.snr + 19) / 5, -2, 4) : 0;
-      const weight = (25 * fresh + snrBonus) * sourceWeight;
+      const weight = (25 * fresh + snrBonus) * sourceWeight * (own ? 1.35 : 1);
       direct = Math.max(direct, weight);
-      const candidate = { report, weight, inGrid };
+      const candidate = { report, weight, inGrid, own };
       const previous = receivers.get(report.receiver);
       if (!previous || compareDirect(candidate, previous) < 0) receivers.set(report.receiver, candidate);
     } else if (separation <= radius) {
       const modeWeight = sameMode ? 1 : 0.55;
-      const weight = (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78) * sourceWeight;
+      const weight = (13 - 9 * separation / radius) * fresh * modeWeight * (inbound ? 1 : 0.78) * sourceWeight * (own ? 1.3 : 1);
       corridor = Math.max(corridor, weight);
       const key = [report.call, report.receiver, report.mode, report.source].join(':');
       const candidate = { report, weight };
@@ -330,7 +337,7 @@ function heardEvidence(spot, activity, now) {
   if (receivers.size) {
     const matches = [...receivers.values()].sort(compareDirect);
     const heard = matches.filter(({ report }) => report.source !== 'cluster');
-    const label = heard.length
+    const label = heard.some(({ own }) => own) ? 'Your station heard the activator' : heard.length
       ? heard.some(({ inGrid }) => inGrid) ? 'Activator heard in your grid' : 'Activator heard near your grid'
       : 'Activator spotted near your grid';
     return {
@@ -350,15 +357,21 @@ function heardEvidence(spot, activity, now) {
   return null;
 }
 
-export function rankSpots(spots, station, activity, conditions, now) {
+export function rankSpots(spots, station, activity, conditions, now, profile) {
+  const ownCall = stationCallsign(profile?.call);
   return spots.map((spot) => {
     const age = Math.max(0, (now - spot.time) / 60_000);
     if (!station || !spot.point) return { ...spot, age, score: null, label: station ? 'Park location unavailable' : 'Set your station location' };
     const km = distance(station, spot.point);
     const azimuth = bearing(station, spot.point);
     const path = pathEstimate(spot, station, km, conditions, now);
-    const evidence = heardEvidence(spot, activity.get(spot.band), now);
-    const score = Math.round(clamp(21 + 26 * (1 - clamp(age / 30, 0, 1)) + path.weight + (evidence?.weight ?? 0), 1, 99));
-    return { ...spot, age, km, azimuth, score, label: evidence?.label ?? path.label, evidence, path };
+    const evidence = heardEvidence(spot, activity.get(spot.band), now, ownCall);
+    const rating = profile?.ratings?.[spot.band];
+    const gain = profile?.gains?.[spot.band];
+    // An installation-specific rating takes precedence over published or entered gain.
+    const antennaPoints = Object.hasOwn(ANTENNA_RATINGS, rating) ? ANTENNA_RATINGS[rating]
+      : Number.isFinite(gain) ? clamp(Math.round(gain * 1.5), -8, 8) : 0;
+    const score = Math.round(clamp(21 + 26 * (1 - clamp(age / 30, 0, 1)) + path.weight + (evidence?.weight ?? 0) + antennaPoints, 1, 99));
+    return { ...spot, age, km, azimuth, score, label: evidence?.label ?? path.label, evidence, path, antennaPoints };
   }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.time - a.time || a.id.localeCompare(b.id));
 }

@@ -1,7 +1,9 @@
-import { activeSpots, BANDS, distance, localActivity, makeGrid, parseHamQthReports, parseReception, parseWsprNetReports, rankSpots, readConditions, readGrid, REPORT_SOURCES, REPORT_WINDOW } from './radio.js';
-import { watchReports } from './reporter.js';
-import { demoData, demoGrid } from './demo.js';
+import { activeSpots, ANTENNA_RATINGS, BANDS, distance, localActivity, makeGrid, parseHamQthReports, parseReception, parseWsprNetReports, rankSpots, readConditions, readGrid, REPORT_SOURCES, REPORT_WINDOW, stationCallsign } from './radio.js?v=1.3.0';
+import { watchReports } from './reporter.js?v=1.3.0';
+import { demoData, demoGrid } from './demo.js?v=1.3.0';
 import { makeFeedReader } from './feeds.js';
+import { antennaCatalog } from './antennas.js?v=1.3.0';
+import { makeUsageCounter } from './analytics.js?v=1.3.0';
 
 const $ = (id) => document.getElementById(id);
 const usualModes = ['CW', 'SSB', 'FT8', 'FT4', 'FM', 'AM', 'RTTY', 'JS8', 'DATA'];
@@ -22,6 +24,19 @@ function load(key) {
 function save(key, value) {
   try { localStorage.setItem('pota-picks:' + key, JSON.stringify(value)); } catch { /* Storage is optional. */ }
 }
+
+const usage = makeUsageCounter(document.querySelector('meta[name="pota-usage-endpoint"]').content);
+const usageInput = $('usage-enabled');
+usageInput.checked = load('usageStatistics') === true;
+$('usage-opt-in').hidden = !usage.configured;
+function countUsage(event) {
+  if (usageInput.checked) usage.count(event);
+}
+usageInput.addEventListener('change', () => {
+  save('usageStatistics', usageInput.checked);
+  countUsage('visit');
+});
+countUsage('visit');
 
 function loadChecklist(key, legacyKey, legacyExclusions = false) {
   const saved = load(key);
@@ -56,6 +71,7 @@ let nextRefreshAt = 0;
 let refreshTimer;
 const state = {
   station: readGrid(load('grid')),
+  profile: readProfile(load('stationProfile')),
   checklists: {
     activator: loadChecklist(checklistKeys.activator, 'modes'),
     band: loadChecklist(checklistKeys.band),
@@ -63,9 +79,9 @@ const state = {
     sources: loadChecklist(checklistKeys.sources, 'excludedRankingSources', true),
   },
   demo: null, sampleStation: null, spots: null, noaa: null, reports: new Map(), reporterStatus: '',
-  externalReports: new Map(), reportFeeds: {},
+  externalReports: new Map(), reportFeeds: {}, receiverInfo: new Map(),
 };
-let stopReports;
+let liveReports;
 let subscribedGrid;
 let refreshPending;
 const readFeed = makeFeedReader();
@@ -75,6 +91,77 @@ let activitySignature = '';
 
 function now() { return state.demo?.time ?? Date.now(); }
 function station() { return state.demo ? state.sampleStation : state.station; }
+
+function readProfile(profile) {
+  const model = typeof profile?.model === 'string' ? profile.model.trim().slice(0, 120) : '';
+  const ratings = {};
+  const gains = {};
+  for (const [band] of BANDS) {
+    const rating = profile?.ratings?.[band];
+    const gain = profile?.gains?.[band];
+    if (typeof rating === 'string' && Object.hasOwn(ANTENNA_RATINGS, rating)) ratings[band] = rating;
+    if (Number.isFinite(gain) && gain >= -40 && gain <= 40) gains[band] = gain;
+  }
+  return { call: stationCallsign(profile?.call), model, ratings, gains };
+}
+
+const profileBands = BANDS.map(([band]) => {
+  const row = el('div', 'profile-band');
+  const rating = el('select');
+  const gain = el('input');
+  rating.setAttribute('aria-label', band + ' rating');
+  gain.setAttribute('aria-label', band + ' gain in dBi');
+  gain.type = 'number';
+  gain.placeholder = 'dBi';
+  gain.min = '-40';
+  gain.max = '40';
+  gain.step = 'any';
+  for (const [value, name] of [['', 'Auto'], ['strong', 'Strong'], ['usable', 'Usable'], ['marginal', 'Marginal']]) {
+    const option = el('option', '', name);
+    option.value = value;
+    rating.append(option);
+  }
+  row.append(el('span', '', band), rating, gain);
+  $('profile-bands').append(row);
+  return { band, rating, gain };
+});
+
+for (const antenna of antennaCatalog.values()) {
+  const option = el('option');
+  option.value = antenna.name;
+  $('antenna-models').append(option);
+}
+
+function showProfileBands(profile) {
+  for (const { band, rating, gain } of profileBands) {
+    rating.value = profile.ratings?.[band] ?? '';
+    gain.value = profile.gains?.[band] ?? '';
+  }
+}
+
+function showAntennaSource() {
+  const antenna = antennaCatalog.get($('antenna-model').value.trim().toLowerCase());
+  const link = $('antenna-source');
+  const reviews = $('antenna-reviews');
+  link.hidden = !antenna?.source;
+  if (antenna?.source) link.href = antenna.source;
+  reviews.hidden = !antenna;
+  if (antenna) {
+    reviews.href = antenna.reviewSource;
+    reviews.textContent = antenna.reviews + ' eHam reviews';
+  }
+  setText('antenna-note', antenna?.note ?? (antenna && !antenna.gains ? 'No verified band-by-band gain values. Enter your own settings below.' : ''));
+}
+
+function showProfileSummary() {
+  setText('profile-summary', [state.profile.call, state.profile.model].filter(Boolean).join(' · '));
+}
+
+$('station-call').value = state.profile.call;
+$('antenna-model').value = state.profile.model;
+showProfileBands(state.profile);
+showProfileSummary();
+showAntennaSource();
 
 function checklistIncludes(checklist, value) {
   return checklist.includeByDefault ? !checklist.exceptions.has(value) : checklist.exceptions.has(value);
@@ -105,13 +192,14 @@ function syncReports() {
   const grid = !state.demo && state.station ? state.station.grid.slice(0, 4) : '';
   if (grid === subscribedGrid) return;
   subscribedGrid = grid;
-  stopReports?.();
-  stopReports = null;
+  liveReports?.stop();
+  liveReports = null;
   state.reports.clear();
+  state.receiverInfo.clear();
   state.reporterStatus = '';
   if (!grid) return;
   try {
-    stopReports = watchReports(grid, (message) => {
+    liveReports = watchReports(grid, (message) => {
       if (grid !== subscribedGrid) return;
       const report = parseReception(message);
       const time = Date.now();
@@ -121,7 +209,13 @@ function syncReports() {
     }, (nextStatus) => {
       if (grid !== subscribedGrid) return;
       state.reporterStatus = nextStatus;
+      if (nextStatus === 'Reconnecting') state.receiverInfo.clear();
       render();
+    }, (call, data) => {
+      if (grid !== subscribedGrid) return;
+      const antenna = typeof data?.antenna === 'string' ? data.antenna.trim().slice(0, 160) : '';
+      if (antenna) state.receiverInfo.set(call, { antenna, grid: readGrid(data.grid)?.grid });
+      else state.receiverInfo.delete(call);
     });
   } catch {
     state.reporterStatus = 'Unavailable';
@@ -247,6 +341,7 @@ function makeFilterMenu(key, name, explanation) {
     button.type = 'button';
     button.addEventListener('click', () => {
       resetChecklist(key, include);
+      countUsage(key);
       render();
       summary.focus();
     });
@@ -254,6 +349,7 @@ function makeFilterMenu(key, name, explanation) {
   actions.append(all, none);
   list.addEventListener('change', ({ target }) => {
     setChecklistChoice(key, target.value, target.checked);
+    countUsage(key);
     render();
   });
   panel.append(actions, list, help);
@@ -324,6 +420,12 @@ function receptionAge(timestamp, time) {
   return minutes < 1 ? '<1 min ago' : minutes + ' min ago';
 }
 
+function receivingAntenna(report) {
+  if (report.source !== 'psk') return '';
+  const info = state.demo ? state.demo.data.receiverInfo[report.receiver] : state.receiverInfo.get(report.receiver);
+  return info && (!info.grid || report.to.grid.slice(0, 4) === info.grid.slice(0, 4)) ? info.antenna : '';
+}
+
 function reportLine(report, direct, currentStation, time, listItem = false) {
   const clusterSpot = report.source === 'cluster';
   const signal = Number.isFinite(report.snr)
@@ -346,6 +448,8 @@ function reportLine(report, direct, currentStation, time, listItem = false) {
   if (signal) line.append(' · ' + signal);
   if (Number.isFinite(report.powerDbm)) line.append(' · TX ' + report.powerDbm + ' dBm');
   line.append(report.source === 'rbn' ? ' · latest detection ' : ' · ', age, location);
+  const antenna = receivingAntenna(report);
+  if (antenna) line.append(el('span', 'path-report-location', 'RX antenna · ' + antenna));
   if (report.comment) line.append(el('span', 'path-report-location', 'Spot note · ' + report.comment));
   return line;
 }
@@ -387,7 +491,11 @@ function spotRow(spot, index, currentStation, time) {
       list.append(...others.map((report) => reportLine(report, direct, currentStation, time, true)));
       const otherModes = direct ? [] : [...new Set(others.map((report) => report.mode))].filter((mode) => mode !== first.mode);
       const label = otherModes.length ? 'More reports · ' + otherModes.join(', ') : 'More reports';
-      details.append(el('summary', '', label), list);
+      const summary = el('summary', '', label);
+      summary.addEventListener('click', () => {
+        if (!details.open) countUsage('reports');
+      });
+      details.append(summary, list);
       path.append(details);
     }
   }
@@ -404,6 +512,10 @@ function spotRow(spot, index, currentStation, time) {
   const value = el('span', 'score' + tone, spot.score === null ? '—' : spot.score);
   value.title = spot.score === null ? 'No path score available' : 'Relative contact score, 1–99';
   score.append(value);
+  if (spot.antennaPoints) {
+    const points = (spot.antennaPoints > 0 ? '+' : '−') + Math.abs(spot.antennaPoints);
+    score.append(el('span', 'row-sub', 'Antenna ' + points));
+  }
   row.append(rank, park, tuning, path, age, score);
   return row;
 }
@@ -434,8 +546,8 @@ function renderSpots(spots, visible, currentStation, time) {
   }
   const list = $('spot-list');
   const fingerprint = JSON.stringify([currentStation?.grid, visible.map((spot) =>
-    [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.label, spot.evidence?.detail, spot.comments,
-      spot.evidence?.reports.map((report) => [report.source, report.mode, report.call, report.receiver, report.snr, report.time, report.to.grid, report.comment, report.powerDbm])])]);
+    [spot.id, spot.time, Math.floor(spot.age), spot.score, spot.antennaPoints, spot.label, spot.evidence?.detail, spot.comments,
+      spot.evidence?.reports.map((report) => [report.source, report.mode, report.call, report.receiver, report.snr, report.time, report.to.grid, report.comment, report.powerDbm, receivingAntenna(report)])])]);
   if (fingerprint === tableSignature) {
     for (const age of list.querySelectorAll('.path-report-age')) {
       const label = receptionAge(Date.parse(age.dateTime), time);
@@ -555,7 +667,16 @@ function render() {
   }
   const spots = activeSpots(state.demo?.data.rows ?? state.spots?.data, time);
   const filtered = spots.filter((spot) => checklistIncludes(activator, spot.mode) && checklistIncludes(band, spot.band));
-  const ranked = rankSpots(filtered, currentStation, rankingActivity, rankingConditions, time);
+  const profile = state.demo ? { ...state.profile, call: '' } : state.profile;
+  const ranked = rankSpots(filtered, currentStation, rankingActivity, rankingConditions, time, profile);
+  if (liveReports) {
+    const receivers = new Set(ranked.flatMap((spot) => (spot.evidence?.reports ?? [])
+      .filter((report) => report.source === 'psk').map((report) => report.receiver)));
+    for (const call of state.receiverInfo.keys()) {
+      if (!receivers.has(call)) state.receiverInfo.delete(call);
+    }
+    liveReports.setReceivers(receivers);
+  }
   renderFilters(spots, availablePathModes, activity);
   renderSpots(spots, ranked, currentStation, time);
   renderPathNotice(ranked, currentStation, activity, evidenceFiltersActive, includedReportSources.size > 0 && !isChecklistDefault(path, false));
@@ -598,6 +719,38 @@ $('station-form').addEventListener('submit', (event) => {
     setText('station-message', 'Use a grid such as DM79 or DM79LX.');
     $('station-grid').focus();
   }
+});
+
+$('antenna-model').addEventListener('change', () => {
+  showProfileBands(antennaCatalog.get($('antenna-model').value.trim().toLowerCase()) ?? {});
+  showAntennaSource();
+});
+$('profile-form').addEventListener('input', () => {
+  $('station-call').setCustomValidity('');
+  setText('profile-message', '');
+});
+$('profile-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const call = $('station-call');
+  if (call.value.trim() && !stationCallsign(call.value)) {
+    call.setCustomValidity('Enter the callsign used by your reporting station.');
+    call.reportValidity();
+    return;
+  }
+  if (!$('profile-form').reportValidity()) return;
+  const ratings = {};
+  const gains = {};
+  for (const { band, rating, gain } of profileBands) {
+    ratings[band] = rating.value;
+    gains[band] = gain.valueAsNumber;
+  }
+  state.profile = readProfile({ call: call.value, model: $('antenna-model').value, ratings, gains });
+  call.value = state.profile.call;
+  save('stationProfile', state.profile);
+  countUsage('profile');
+  showProfileSummary();
+  setText('profile-message', 'Station profile applied.');
+  render();
 });
 
 $('locate').addEventListener('click', () => {
@@ -651,9 +804,13 @@ $('band-list').addEventListener('click', (event) => {
   // The first activity button narrows the unfiltered list to that band.
   if (isChecklistDefault(checklist, true)) checklist.includeByDefault = false;
   setChecklistChoice('band', band, !checklistIncludes(checklist, band));
+  countUsage('band');
   render();
 });
-$('refresh').addEventListener('click', refresh);
+$('refresh').addEventListener('click', () => {
+  countUsage('refresh');
+  refresh();
+});
 refreshInput.addEventListener('input', () => {
   $('apply-refresh').disabled = refreshInput.valueAsNumber === refreshMinutes;
 });
@@ -673,6 +830,7 @@ $('demo-toggle').addEventListener('click', () => {
     const time = Date.now();
     state.demo = { time, data: demoData(time) };
     state.sampleStation = readGrid(demoGrid);
+    countUsage('sample');
   }
   $('demo-toggle').setAttribute('aria-pressed', String(Boolean(state.demo)));
   setText('demo-toggle', state.demo ? 'Back to live feeds' : 'Try sample data');
@@ -692,7 +850,8 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => {
   clearTimeout(refreshTimer);
-  stopReports?.();
+  liveReports?.stop();
+  liveReports = null;
   subscribedGrid = undefined;
 });
 window.addEventListener('pageshow', (event) => {

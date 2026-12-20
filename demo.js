@@ -69,7 +69,11 @@ export function demoData(now) {
     },
   };
 
-  return { rows, reports, pathReports, conditions: [
+  const receiverInfo = {
+    W0DEH: { antenna: 'Multiband vertical', grid: 'DM79' },
+    N0WQF: { antenna: 'Fan dipole at 11 m', grid: 'DM79' },
+  };
+  return { rows, reports, pathReports, receiverInfo, conditions: [
     { stale: false, data: [{ time_tag: instant(45), Kp: 2.33 }] },
     { stale: false, data: [{ time_tag: instant(180), flux: 148 }] },
   ] };

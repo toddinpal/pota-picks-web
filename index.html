@@ -4,17 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#172d24">
+  <meta name="pota-usage-endpoint" content="">
   <meta name="description" content="Find the activators you're most likely to work. Rank live Parks on the Air spots from your grid using reception reports and band conditions.">
   <title>POTA Picks</title>
-  <link rel="stylesheet" href="./styles.css?v=1.2.3">
-  <script type="module" src="./app.js?v=1.2.3"></script>
+  <link rel="stylesheet" href="./styles.css?v=1.3.0">
+  <script type="module" src="./app.js?v=1.3.0"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell topbar-content">
       <div class="brand">
         <a class="wordmark" href="./" aria-label="POTA Picks home"><span class="brand-mark" aria-hidden="true"><i></i></span>POTA <strong>Picks</strong></a>
-        <span class="app-version" id="app-version">v1.2.3</span>
+        <span class="app-version" id="app-version">v1.3.0</span>
       </div>
       <div class="top-actions">
         <span class="environment" id="environment"><i aria-hidden="true"></i><span>Live feeds</span></span>
@@ -43,6 +44,33 @@
         </div>
       </div>
     </section>
+
+    <details class="station-profile panel">
+      <summary><strong>Station profile</strong><span id="profile-summary"></span></summary>
+      <form id="profile-form">
+        <div class="profile-fields">
+          <label for="station-call">My reporting callsign
+            <input id="station-call" type="text" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="Optional">
+          </label>
+          <label for="antenna-model">Antenna model
+            <input id="antenna-model" type="text" maxlength="120" autocomplete="off" list="antenna-models" placeholder="Search models or enter your own">
+            <datalist id="antenna-models"></datalist>
+          </label>
+        </div>
+        <p class="profile-help">Reports from your callsign in your grid count more. The profile is saved in this browser.</p>
+        <fieldset>
+          <legend>Per-band antenna performance</legend>
+          <p class="profile-help">Auto uses the gain in dBi when available. Choose Strong, Usable, or Marginal to rate your installation on that band.</p>
+          <p class="profile-help"><span id="antenna-note"></span> <a id="antenna-source" target="_blank" rel="noopener" hidden>Gain source</a> <a id="antenna-reviews" target="_blank" rel="noopener" hidden></a></p>
+          <div class="profile-band-heading" aria-hidden="true"><span>Band</span><span>Rating</span><span>Gain (dBi)</span></div>
+          <div id="profile-bands" class="profile-bands"></div>
+        </fieldset>
+        <div class="profile-actions">
+          <button class="button button-primary" type="submit">Save station profile</button>
+          <span id="profile-message" role="status"></span>
+        </div>
+      </form>
+    </details>
 
     <div class="feed-strip" aria-label="Data feed status">
       <div><span class="status-dot" id="pota-dot" aria-hidden="true"></span><strong>POTA</strong><span id="pota-status">Loading</span></div>
@@ -85,7 +113,7 @@
         <div class="empty" id="empty-spots"><strong id="empty-title">Loading spots</strong><p id="empty-description">Fetching the latest activity from Parks on the Air.</p></div>
         <details class="how-ranking">
           <summary>How ranking works</summary>
-          <p>Scores are relative estimates on a 1–99 scale. Fresher spots, plausible paths, and local reception raise the rank. Same-mode reports from the activator carry the most weight. RBN adds nearby skimmer reports, and DX Cluster adds operator-posted SSB spots. WSPRnet beacon reports help show band openings and carry slightly less weight than comparable FT8 reports used for another mode.</p>
+          <p>Scores are relative estimates on a 1–99 scale. Fresher spots, plausible paths, and local reception raise the rank. Same-mode reports from the activator carry the most weight, especially when your station heard them. A station profile adjusts scores by band. PSK Reporter antenna descriptions show how the other station heard the signal. RBN adds nearby skimmer reports, DX Cluster adds operator-posted SSB spots, and WSPRnet helps identify band openings.</p>
         </details>
       </section>
 
@@ -112,6 +140,7 @@
       <a href="https://www.hamqth.com/register" target="_blank" rel="noopener">Register or update your HamQTH profile</a>
       <a href="https://wspr.live/" target="_blank" rel="noopener">WSPRnet data via WSPR Live</a>
       <a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA Space Weather</a>
+      <label id="usage-opt-in" hidden><input id="usage-enabled" type="checkbox"> Share usage counts with GoatCounter</label>
     </footer>
   </main>
 </body>
